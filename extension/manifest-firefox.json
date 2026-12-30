@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "SoundCloud Mini Player",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "description": "Connects SoundCloud, Spotify and YouTube Music in the browser to the desktop mini player.",
   "browser_specific_settings": {
     "gecko": {

@@ -1,7 +1,7 @@
 /// SoundCloud Mini Player: a native always-on-top card for SoundCloud and Spotify.
 Package {
     name: "player"
-    version: "4.1.0"
+    version: "4.1.1"
     entry: "player.main"
     deps: [Dep { name: "audio", source: .Blood }]
     ffi: Ffi {
@@ -13,7 +13,7 @@ Package {
         linux: Link {
             libs: [
                 "gtk-3", "gdk-3", "gdk_pixbuf-2.0", "pangocairo-1.0", "pango-1.0",
-                "cairo", "gobject-2.0", "glib-2.0", "X11",
+                "cairo", "gio-2.0", "gobject-2.0", "glib-2.0", "X11",
             ]
         }
     }

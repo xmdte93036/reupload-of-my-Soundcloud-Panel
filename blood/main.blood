@@ -223,12 +223,21 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("SoundCloud Mini Player needs a desktop session (X11 or XWayland).")
             return 1
         }
-        run()
+        // Closing the card only hides it, so people open the app again. A second copy could not get
+        // the port and would show no track; bring back the first one instead.
+        let app = Gtk.app(c"com.soundcloud.miniplayer.app", 0)
+        let _ = Gtk.connect(app, c"activate", Gtk.on_hit(), 0, 0, 0)
+        if Gtk.app_register(app, 0, 0) != 0 && Gtk.app_is_remote(app) != 0 {
+            Gtk.app_activate(app)
+            let _ = Gtk.bus_flush(Gtk.app_bus(app), 0, 0)
+            return 0
+        }
+        run(app)
     }
     0
 }
 
-priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
+priv fn run(app: u64) needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
     let paths = Paths.find()
     let assets = find_assets()
     let theme_name = paths.theme()
@@ -449,7 +458,8 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
         if action.is_some() { dirty = true }
         if hide && visible { held = .None; Gtk.hide(shell.window); visible = false }
         let show = take(shell.show, c"hit").is_some()
-        if shell.tray_hit() || show {
+        let reopened = take(app, c"hit").is_some()
+        if shell.tray_hit() || show || reopened {
             visible = true
             dirty = true
             shell.reveal()

@@ -41,6 +41,11 @@ try {
   /* ignore */
 }
 
+// Closing the card only hides it, so people open the app again. A second copy could not get the
+// port and would show no track; bring back the first one instead.
+if (!app.requestSingleInstanceLock()) process.exit(0);
+app.on('second-instance', () => app.whenReady().then(showPlayer));
+
 // Handle both development and packaged environments
 const isPackaged = app.isPackaged || process.argv.includes('--portable');
 const getAppBasePath = () => {
@@ -460,7 +465,10 @@ function onBridgeClose(client) {
 }
 
 function sendBridgeCommand(action) {
-  if (!isOpen(source)) return;
+  if (!isOpen(source)) {
+    toCard('track-update', track); // the card already flipped its play button; put it back
+    return;
+  }
   const command = { action, timestamp: Date.now() };
   if (action === 'like' && source.trusted) {
     const { savePlaylistUri, savePlaylistName } = readSpotifyConfig();

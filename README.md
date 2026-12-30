@@ -8,19 +8,19 @@ An always-on-top mini player for **SoundCloud**, **Spotify** and **YouTube Music
 
 | For | Get |
 | --- | --- |
-| Linux | [`SoundCloud.Mini.Player-4.1.0.AppImage`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
+| Linux | [`SoundCloud.Mini.Player-4.1.1.AppImage`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
 | Firefox | [SD Player Connector](https://addons.mozilla.org/en-US/firefox/addon/sd-player-connector/) on addons.mozilla.org |
 | Chrome, Edge, Brave | [`soundcloud-mini-player-chrome.zip`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
 | Spotify desktop | [Spicetify app](#spotify-desktop) |
-| Windows | [`SoundCloud.Mini.Player.4.1.0.exe`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest). No install: just run it |
+| Windows | [`SoundCloud.Mini.Player.4.1.1.exe`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest). No install: just run it |
 
 ## Set it up
 
 1. Start the app. On Windows, run the `.exe`. On Linux:
 
    ```bash
-   chmod +x SoundCloud.Mini.Player-4.1.0.AppImage
-   ./SoundCloud.Mini.Player-4.1.0.AppImage
+   chmod +x SoundCloud.Mini.Player-4.1.1.AppImage
+   ./SoundCloud.Mini.Player-4.1.1.AppImage
    ```
 
 2. Connect your music:
@@ -70,7 +70,7 @@ Change them in tray → **Shortcuts**: pick one, then press the new keys (Esc ca
 
 **GIFs** can replace the cover. Tray → **Use GIFs** switches them, and **Open GIF Folder** shows where they live (`~/Documents/SoundCloud Mini Player`). `config.json` there takes `enabled`, `files` and `gifRotateMs`. With GIFs off, or none in the folder, you see the track's cover.
 
-The bridge listens on `127.0.0.1:8765` (`SOUNDCLOUD_MINI_PLAYER_WS_PORT` changes it) and only accepts the SoundCloud and Spotify pages, browser extensions and local programs. Pages that hide their address are let in too, because version 3.3 of the Firefox add-on does that; they can report a track but not see or change your save playlist. If the card says "Port in use", another copy is running.
+The bridge listens on `127.0.0.1:8765` (`SOUNDCLOUD_MINI_PLAYER_WS_PORT` changes it) and only accepts the SoundCloud and Spotify pages, browser extensions and local programs. Pages that hide their address are let in too, because version 3.3 of the Firefox add-on does that; they can report a track but not see or change your save playlist. Opening the app again brings back the copy that is already running. If the card says "Port in use", a copy older than 4.1.1 or another program has the port: exit it from the tray.
 
 ## Build it
 
@@ -137,7 +137,7 @@ Windows uses a separate Electron app with the same features. A feature added to 
 ```bash
 npm install
 npm start          # run it
-npm run dist       # release/SoundCloud Mini Player 4.1.0.exe, also from Linux
+npm run dist       # release/SoundCloud Mini Player 4.1.1.exe, also from Linux
 ```
 
 | File | What it does |

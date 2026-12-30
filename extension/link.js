@@ -44,11 +44,21 @@ function linkSite(site) {
       try {
         open();
       } catch {
+        observer.disconnect();
         clearInterval(timer); // the extension was updated or removed; a page reload starts the new one
       }
     });
   }
 
+  // Reports a change at once, also in a hidden tab, where browsers slow timers down. The timer
+  // catches what this does not see, such as a video that pauses.
+  const observer = new MutationObserver(report);
   const timer = setInterval(report, POLL_MS);
   open();
+  observer.observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributeFilter: ['class', 'title', 'src', 'aria-label', 'aria-checked', 'like-status'],
+  });
 }

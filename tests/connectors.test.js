@@ -12,6 +12,7 @@ test('extension: play only clicks when paused, like never un-likes', () => {
   const posted = [];
   const clicks = [];
   let command;
+  let pageChanged;
   const track = { song: 'A', artist: 'B', albumArt: null, isPlaying: true };
   const seen = () => ({ ...track });
   const port = {
@@ -22,6 +23,10 @@ test('extension: play only clicks when paused, like never un-likes', () => {
   const page = vm.createContext({
     chrome: { runtime: { connect: () => port } },
     document: { querySelector: (s) => ({ click: () => clicks.push(s) }) },
+    MutationObserver: class {
+      constructor(f) { pageChanged = f; }
+      observe() {}
+    },
     setInterval: () => 1,
     setTimeout: (f) => f(),
   });
@@ -42,6 +47,12 @@ test('extension: play only clicks when paused, like never un-likes', () => {
   command({ action: 'like' });
   assert.deepEqual(clicks, ['T', 'N', 'L']);
   assert.equal(posted.at(-1).isLiked, false);
+
+  const before = posted.length;
+  track.song = 'C';
+  pageChanged();
+  pageChanged();
+  assert.deepEqual(posted.slice(before).map((m) => m.song), ['C']);
 });
 
 test('spicetify: reports the track, and a failed playlist save keeps the choice', async () => {
