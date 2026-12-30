@@ -59,6 +59,6 @@ function linkSite(site) {
     subtree: true,
     childList: true,
     characterData: true,
-    attributeFilter: ['class', 'title', 'src', 'aria-label', 'aria-checked', 'like-status'],
+    attributeFilter: ['class', 'title', 'src', 'aria-label', 'aria-checked', 'aria-pressed', 'like-status'],
   });
 }

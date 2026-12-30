@@ -1,15 +1,17 @@
 {
+  // YouTube Music shows some people a new player bar (NEW) in place of the old one (BAR).
   const BAR = 'ytmusic-player-bar';
+  const NEW = 'ytmusic-miniplayer';
   const LIKES = `${BAR} #like-button-renderer`;
   const q = (selector) => document.querySelector(selector);
 
   linkSite({
     read() {
-      const byline = (q(`${BAR} .byline`)?.textContent ?? '').trim();
+      const byline = (q(`${BAR} .byline, ${NEW} .ytmusicTrackInfoByline`)?.textContent ?? '').trim();
       // During an ad there is no title, and the line below says so.
-      const song = q(`${BAR} .title`)?.textContent.trim() || byline;
+      const song = q(`${BAR} .title, ${NEW} .ytmusicTrackInfoTitle`)?.textContent.trim() || byline;
       if (!song) return null;
-      const cover = q(`${BAR} img.image, ${BAR} .thumbnail-image-wrapper img`)?.getAttribute('src');
+      const cover = q(`${BAR} img.image, ${BAR} .thumbnail-image-wrapper img, ${NEW} .ytmusicTrackInfoThumbnail`)?.getAttribute('src');
       return {
         song,
         // "Artist • Album • Year", or "Artist • 1M views • ..." for videos.
@@ -19,12 +21,13 @@
         isPlaying: q('video')?.paused === false,
       };
     },
-    liked: () => q(LIKES)?.getAttribute('like-status') === 'LIKE',
+    liked: () => q(LIKES)?.getAttribute('like-status') === 'LIKE'
+      || q(`${NEW} like-button-view-model button`)?.getAttribute('aria-pressed') === 'true',
     buttons: {
-      toggle: `${BAR} #play-pause-button`,
-      next: `${BAR} .next-button`,
-      previous: `${BAR} .previous-button`,
-      like: `${LIKES} .like button, ${LIKES} button.like, ${LIKES} tp-yt-paper-icon-button.like`,
+      toggle: `${BAR} #play-pause-button, ${NEW} .ytmusicPlayerControlsPlayPauseButton button`,
+      next: `${BAR} .next-button, ${NEW} .ytmusicPlayerControlsNextButton button`,
+      previous: `${BAR} .previous-button, ${NEW} .ytmusicPlayerControlsPreviousButton button`,
+      like: `${LIKES} .like button, ${LIKES} button.like, ${LIKES} tp-yt-paper-icon-button.like, ${NEW} like-button-view-model button`,
     },
   });
 }

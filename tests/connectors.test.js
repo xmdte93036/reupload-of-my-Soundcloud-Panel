@@ -142,7 +142,8 @@ test('youtube music: reads the bar, and shows the ad line while an ad plays', ()
     linkSite: (s) => (site = s),
     document: {
       querySelector(s) {
-        if (s in texts) return { textContent: texts[s] };
+        const [old] = s.split(', ');
+        if (old in texts) return { textContent: texts[old] };
         if (s === 'video') return { paused: false };
         if (s.includes('img')) return cover;
         return { getAttribute: () => 'LIKE' };
@@ -160,4 +161,25 @@ test('youtube music: reads the bar, and shows the ad line while an ad plays', ()
   assert.equal(site.read().artist, '');
   texts[`${BAR} .byline`] = '';
   assert.equal(site.read(), null);
+});
+
+test('youtube music: reads the new player bar too', () => {
+  const NEW = 'ytmusic-miniplayer';
+  const page = {
+    [`${NEW} .ytmusicTrackInfoTitle`]: { textContent: 'Song' },
+    [`${NEW} .ytmusicTrackInfoByline`]: { textContent: 'Ann • 2M views' },
+    [`${NEW} .ytmusicTrackInfoThumbnail`]: { getAttribute: () => 'https://i.ytimg.com/vi/x/hqdefault.jpg' },
+    [`${NEW} like-button-view-model button`]: { getAttribute: (name) => (name === 'aria-pressed' ? 'true' : null) },
+    video: { paused: true },
+  };
+  let site;
+  vm.runInContext(source('extension/youtube-music.js'), vm.createContext({
+    linkSite: (s) => (site = s),
+    document: { querySelector: (list) => list.split(', ').map((s) => page[s]).find(Boolean) ?? null },
+  }));
+  assert.deepEqual({ ...site.read() }, {
+    song: 'Song', artist: 'Ann', albumArt: 'https://i.ytimg.com/vi/x/hqdefault.jpg', isPlaying: false,
+  });
+  assert.equal(site.liked(), true);
+  for (const action of ['toggle', 'next', 'previous', 'like']) assert.ok(site.buttons[action].includes(NEW));
 });
