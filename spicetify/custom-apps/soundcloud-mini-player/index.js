@@ -1,18 +1,9 @@
 const react = Spicetify.React;
 const { useState, useEffect } = Spicetify.React;
 
-const STATE_KEY = 'soundcloud-mini-player:bridge';
-
+// Set by bridge.js, which runs in the same page.
 function readBridgeState() {
-  try {
-    if (globalThis.__soundcloudMiniPlayerBridge) {
-      return globalThis.__soundcloudMiniPlayerBridge;
-    }
-    const raw = localStorage.getItem(STATE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return globalThis.__soundcloudMiniPlayerBridge || null;
-  }
+  return { ...globalThis.__soundcloudMiniPlayerBridge };
 }
 
 async function loadUserPlaylists() {
@@ -146,16 +137,16 @@ function SavePlaylistCard() {
     react.createElement(
       'p',
       { className: 'scmp-hint' },
-      'You can also edit spotify/config.json next to the desktop app. Leave savePlaylistUri blank for Liked Songs.',
+      'If a playlist cannot be reached, the track goes to Liked Songs instead.',
     ),
   );
 }
 
 function StatusPage() {
-  const [state, setState] = useState(() => readBridgeState() || { connected: false, track: null });
+  const [state, setState] = useState(readBridgeState);
 
   useEffect(() => {
-    const tick = () => setState(readBridgeState() || { connected: false, track: null });
+    const tick = () => setState(readBridgeState());
     tick();
     const id = setInterval(tick, 500);
     return () => clearInterval(id);
@@ -163,7 +154,7 @@ function StatusPage() {
 
   const connected = !!state.connected;
   const track = state.track;
-  const wsUrl = state.wsUrl || 'ws://127.0.0.1:8765';
+  const wsUrl = state.wsUrl;
 
   return react.createElement(
     'section',
@@ -184,7 +175,7 @@ function StatusPage() {
         react.createElement(
           'p',
           { className: 'scmp-hint' },
-          'Start the desktop mini player first (npm start or the portable .exe), then restart Spotify if needed.',
+          'Start the desktop mini player. This connects by itself within a few seconds.',
         ),
     ),
     react.createElement(SavePlaylistCard),

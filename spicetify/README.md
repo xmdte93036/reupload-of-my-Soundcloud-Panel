@@ -35,12 +35,12 @@ spicetify apply
 
 - **Sidebar:** **Mini Player** — connection status, now playing preview, and **Save destination** playlist picker.
 - **Bridge:** starts automatically when Spotify opens (you do not need to open the app page for the bridge to run).
-- **Save target:** choose a playlist in the app, or set `savePlaylistUri` in `spotify/config.json` next to the desktop player. Blank = Liked Songs.
+- **Save target:** choose a playlist in the app. If it cannot be reached, the track goes to Liked Songs and your choice is kept.
 
 ## Requirements
 
 - Spicetify installed (`spicetify apply` works)
-- Desktop mini player running (`npm start` or portable `.exe`)
+- Desktop mini player running (the bridge connects within a few seconds, in either start order)
 
 ## Project layout
 
@@ -54,7 +54,7 @@ custom-apps/soundcloud-mini-player/
 
 ## Update
 
-Re-run `install-spicetify-extension.ps1`, then `spicetify apply`.
+Re-run the install script, then `spicetify apply`.
 
 ## Legacy extension
 

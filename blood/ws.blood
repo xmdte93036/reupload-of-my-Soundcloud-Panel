@@ -1,0 +1,90 @@
+/// The server half of the WebSocket protocol, on bytes only: the handshake and the frames.
+namespace player
+
+pub const MAX_MESSAGE: u64 = 1_048_576
+priv const MAX_HEAD: u64 = 16_384
+priv const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+pub enum Handshake { Incomplete, Refused, Accepted { reply: str, used: u64, trusted: bool } }
+
+/// Pages and extensions that may drive the player. Without this check any web page could.
+pub fn origin_allowed(origin: str) -> bool {
+    for ok in [
+        "https://soundcloud.com", "https://open.spotify.com", "https://xpui.app.spotify.com",
+    ] {
+        if origin.eq(ok) { return true }
+    }
+    origin.is_empty() || origin.starts_with("chrome-extension://")
+        || origin.starts_with("moz-extension://")
+}
+
+/// What Firefox sends for the content script of extension 3.3 and older. Any page can send it from
+/// a sandboxed frame too, so it may report tracks but not see or change where songs are saved.
+priv const HIDDEN_ORIGIN: str = "null"
+
+pub fn handshake(rx: [u8]) -> Handshake {
+    let text = std.text.from_utf8_slice(rx) ?? ""
+    let end = text.find("\r\n\r\n") ?? text.len()
+    if end == text.len() { return if rx.len() > MAX_HEAD { .Refused } else { .Incomplete } }
+    let key = ""
+    let origin = ""
+    for line in text[0..end].lines() {
+        let colon = line.find(":") ?? 0
+        if colon == 0 { continue }
+        let name = std.text.ascii_lower_str(line[0..colon].clone())
+        let value = line[colon + 1..line.len()].clone().trim()
+        if name == "sec-websocket-key" { key = value } else if name == "origin" { origin = value }
+    }
+    let trusted = origin_allowed(origin)
+    if key.is_empty() || !(trusted || origin == HIDDEN_ORIGIN) { return .Refused }
+    let digest = std.crypto.sha1(std.bytes.of_str("$key$WS_GUID"))
+    let accept = std.enc.base64_str(digest, .Standard)
+    .Accepted {
+        reply: "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n",
+        used: end + 4, trusted
+    }
+}
+
+pub enum Frame {
+    Incomplete
+    Bad
+    Whole { fin: bool, op: u8, payload: Vec<u8>, used: u64 }
+}
+
+/// Reads one client frame from the front of `rx`.
+pub fn read_frame(rx: [u8]) -> Frame {
+    if rx.len() < 2 { return .Incomplete }
+    // Clients must mask; reserved bits mean an extension we never agreed to.
+    if rx[1] & 0x80 == 0 || rx[0] & 0x70 != 0 { return .Bad }
+    let len = (rx[1] & 0x7f).to_u64()
+    let extra: u64 = if len == 126 { 2 } else if len == 127 { 8 } else { 0 }
+    if rx.len() < 2 + extra { return .Incomplete }
+    if extra > 0 {
+        len = 0
+        for i in 0..extra {
+            if len > MAX_MESSAGE { return .Bad }
+            len = len * 256 + rx[2 + i].to_u64()
+        }
+    }
+    if len > MAX_MESSAGE { return .Bad }
+    let body = 2 + extra + 4
+    if rx.len() < body + len { return .Incomplete }
+    let payload: Vec<u8> = Vec.with_capacity(len)
+    for i in 0..len { payload.push(rx[body + i] ^ rx[2 + extra + i % 4]) }
+    .Whole { fin: rx[0] & 0x80 != 0, op: rx[0] & 0x0f, payload, used: body + len }
+}
+
+/// One unmasked, final server frame.
+pub fn write_frame(mut out: std.bytes.Bytes, op: u8, payload: [u8]) {
+    out.push_byte(0x80 | op)
+    if payload.len() < 126 {
+        out.push_byte(payload.len().to_u8())
+    } else if payload.len() < 65536 {
+        out.push_byte(126)
+        out.push_u16_be(payload.len().to_u16())
+    } else {
+        out.push_byte(127)
+        out.push_u64_be(payload.len())
+    }
+    out.push_bytes(payload)
+}

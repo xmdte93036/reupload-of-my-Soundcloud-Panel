@@ -1,0 +1,59 @@
+namespace player
+
+priv fn request(origin: str) -> Vec<u8> {
+    std.bytes.of_str("GET / HTTP/1.1\r\nHost: x\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: $origin\r\n\r\n")
+}
+
+priv fn masked(head: Vec<u8>, body: str) -> Vec<u8> {
+    let out = head.clone()
+    let mask: [u8; 4] = [1, 2, 3, 4]
+    for m in mask { out.push(m) }
+    let b = std.bytes.of_str(body)
+    for i in 0..b.len() { out.push(b[i] ^ mask[i % 4]) }
+    out
+}
+
+test "handshake answers the RFC 6455 sample key" {
+    match handshake(request("https://soundcloud.com")) {
+        .Accepted { reply, used, trusted } => {
+            assert trusted
+            assert reply.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+            assert used == request("https://soundcloud.com").len()
+        }
+        _ => { assert false }
+    }
+}
+
+test "handshake refuses other sites and waits for the whole head" {
+    assert handshake(request("https://evil.example")) is .Refused
+    assert handshake(request("https://soundcloud.com.evil.example")) is .Refused
+    assert handshake(std.bytes.of_str("GET / HTTP/1.1\r\n")) is .Incomplete
+    assert handshake(std.bytes.of_str("GET / HTTP/1.1\r\n\r\n")) is .Refused
+}
+
+test "a hidden origin is let in but not trusted" {
+    assert handshake(request("null")) is .Accepted { trusted: false, .. }
+}
+
+test "frames unmask, and bad or partial ones are caught" {
+    match read_frame(masked([0x81, 0x82], "hi")) {
+        .Whole { fin, op, payload, used } => {
+            assert fin && op == 1 && used == 8
+            assert payload == std.bytes.of_str("hi")
+        }
+        _ => { assert false }
+    }
+    let part = masked([0x81, 0x83], "hi")
+    assert read_frame(part) is .Incomplete
+    assert read_frame([0x81, 0x02, 1, 2]) is .Bad
+    assert read_frame([0x81, 0xff, 255, 255, 255, 255, 255, 255, 255, 255]) is .Bad
+}
+
+test "server frames use the right length form" {
+    let out = std.bytes.Bytes.new()
+    write_frame(mut out, 1, Vec.filled<u8>(5, 7))
+    assert out.len() == 7
+    out.clear()
+    write_frame(mut out, 1, Vec.filled<u8>(300, 7))
+    assert out.len() == 304 && out.view_of()[1] == 126
+}

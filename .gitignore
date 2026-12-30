@@ -2,6 +2,7 @@
 node_modules/
 
 # Packaged builds
+/soundcloud-mini-player
 release/
 dist/
 out/

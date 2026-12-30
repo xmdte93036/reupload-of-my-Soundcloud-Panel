@@ -1,240 +1,131 @@
 # SoundCloud Mini Player
 
-Always-on-top mini player for **SoundCloud** and **Spotify**. It sits on your desktop, shows the current track, and talks to your browser (or Spicetify) over a local WebSocket bridge.
+An always-on-top mini player for **SoundCloud** and **Spotify**, written in [Blood](https://blood-lang.org). It shows the current track, moves to the beat, and controls your browser (or Spotify through Spicetify) over a local WebSocket.
 
-**License:** MIT — see [LICENSE](LICENSE).
+**License:** MIT, see [LICENSE](LICENSE).
 
-## Downloads
+## Download
 
-Grab the latest files from **Releases**:
-
-| Platform | File |
+| For | Get |
 | --- | --- |
-| Linux | `SoundCloud Mini Player-3.3.0.AppImage` |
-| Windows | `SoundCloud Mini Player 3.3.0.exe` (portable, no installer) |
+| Linux | [`SoundCloud.Mini.Player-4.0.0.AppImage`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
+| Firefox | [SD Player Connector](https://addons.mozilla.org/en-US/firefox/addon/sd-player-connector/) on addons.mozilla.org |
+| Chrome, Edge, Brave | [`soundcloud-mini-player-chrome.zip`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
+| Spotify desktop | [Spicetify app](#spotify-desktop) |
+| Windows | [Version 3.3.0](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/tag/v3.3.0), the older Electron app. 4.0 is Linux only |
 
-On first launch the app writes a Desktop shortcut to itself.
+## Set it up
 
-## What you need
+1. Start the app:
 
-- The desktop app (AppImage or `.exe`)
-- **SoundCloud** or **Spotify in the browser:** load the `extension` folder unpacked in Chrome / Chromium / Brave / Edge
-- **Spotify desktop (optional):** [Spicetify custom app](spicetify/README.md) instead of the browser extension — do not use both on Spotify at once
+   ```bash
+   chmod +x SoundCloud.Mini.Player-4.0.0.AppImage
+   ./SoundCloud.Mini.Player-4.0.0.AppImage
+   ```
 
-## Linux (Mint / Ubuntu)
+2. Connect your music:
+   - **Firefox:** install the add-on from the link above.
+   - **Chrome, Edge, Brave:** unzip the file, then Extensions → Developer mode → **Load unpacked** → the unzipped folder.
+   - **Spotify desktop:** see [below](#spotify-desktop). Do not use it together with the browser extension on Spotify.
+3. Reload music tabs that were already open, and play something.
 
-1. Download the AppImage and mark it executable: `chmod +x "SoundCloud Mini Player-3.3.0.AppImage"`
-2. Double-click it (or run it from a terminal)
-3. Chrome → Extensions → Developer mode → **Load unpacked** → select the `extension` folder
-4. Play something on SoundCloud or [open.spotify.com](https://open.spotify.com)
-
-If Electron’s download stalls when building from source:
-
-```bash
-ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm install
-```
-
-If the AppImage asks for FUSE, install `libfuse2`.
-
-## Windows
-
-1. Download the portable `.exe` from Releases and double-click it
-2. Edge/Chrome → Extensions → Developer mode → **Load unpacked** → `extension` folder
-
-## Run from source
-
-Node.js 18+:
+It runs on X11, or on Wayland through XWayland. It uses GTK 3, `parec` for the visualizer and `curl` for cover art. Linux Mint and Ubuntu desktops normally have all three; if not:
 
 ```bash
-npm install
-npm start
+sudo apt install libgtk-3-0 pulseaudio-utils curl
 ```
 
-The bridge listens on `ws://127.0.0.1:8765` (override with `SOUNDCLOUD_MINI_PLAYER_WS_PORT`).
+## Spotify desktop
 
-## Build
+Needs [Spicetify](https://spicetify.app).
 
 ```bash
-npm install
-npm run dist:linux   # AppImage → release/
-npm run dist         # Windows portable .exe → release/
-npm run pack         # unpacked dir only → release/linux-unpacked/ (fastest for testing)
-```
-
-Windows `.exe` builds are normally done on Windows. Building them from Linux needs Wine.
-
-### Build the browser extension
-
-Packages the extension into loadable folders plus uploadable archives.
-
-Linux/macOS:
-
-```bash
-./scripts/build-extension.sh
-./scripts/install-spicetify-extension.sh
-./scripts/bump-version.sh
-```
-
-Windows:
-
-```powershell
-.\scripts\build-extension.ps1
-.\scripts\install-spicetify-extension.ps1
-```
-
-Both produce the same output:
-
-| Output | Use |
-| --- | --- |
-| `dist/extension-chrome/` | Chrome/Edge — load unpacked |
-| `dist/extension-firefox/` | Firefox — load temporary add-on |
-| `dist/soundcloud-mini-player-chrome.zip` | Upload to the Chrome Web Store |
-| `dist/soundcloud-mini-player-firefox-v3.3.xpi` | Upload to AMO |
-
-The Firefox build renames `manifest-firefox.json` to `manifest.json`, so load `dist/extension-firefox/manifest.json` — not the source folder.
-
-Requires `zip`, or falls back to `python3` automatically.
-
-## Customizing the layout
-
-All desktop-app layout lives in **`index.html`**. `main.js` only sets the window size (`360x105`); if you make the card taller, update both.
-
-The player is a two-column grid: album art on the left, and a right column holding the title, artist, status, and controls. Both the text and the controls span the full height of the art; the buttons sit on top of the text's bottom-right corner rather than claiming their own row.
-
-```css
-.main-content {
-    grid-template-columns: 64px minmax(0, 1fr);  /* art width | text+controls */
-    column-gap: 8px;
-}
-
-.track-info      { grid-row: 1 / span 2; }  /* text uses the full art height */
-.controls-section{ grid-row: 1 / span 2;    /* buttons overlay the bottom-right */
-                   justify-self: end; align-self: end; }
-```
-
-### Move the title, artist, and status together
-
-```css
-.track-info {
-    justify-content: center;  /* flex-start = top, center, flex-end = bottom */
-    padding-top: 4px;         /* small nudge */
-}
-```
-
-### Move one line only
-
-`.song-title` and `.play-status` accept `position: relative` plus `top`. `.artist-name` is a flex line — nudge it with `margin-top` instead.
-
-```css
-.song-title  { position: relative; top: -3px; }
-.artist-name { margin-top: 2px; }
-.play-status { position: relative; top: 3px; }
-```
-
-### Move the controls
-
-```css
-.controls-section {
-    top: -2px;   /* negative = up, positive = down */
-    gap: 6px;    /* space between buttons */
-}
-```
-
-The buttons overlay the text, so `.play-status` carries `padding-right: 120px` to keep its label clear of them. If you enlarge the buttons or add one, raise that padding.
-
-### Featured artists
-
-Titles containing `feat.`, `ft.`, or `featuring` are split: the title shows the song name alone, and the artist line reads `Artist • feat. Name1, Name2`. Works for `(feat. X)`, `[feat. X]`, and bare `ft. X` suffixes. Extraction lives in `extractFeats()`.
-
-### Resize things
-
-| What | Where | Default |
-| --- | --- | --- |
-| Album art | `.album-art` `width`/`height` | `64px` |
-| Title | `.song-title` `font-size` | `17px` |
-| Artist | `.artist-name` `font-size` | `12px` |
-| Status | `.play-status` `font-size` | `11px` |
-| Buttons | `.control-btn` `width`/`height` | `28px` |
-| Card padding | `.player-container` `padding` | `8px 16px 6px` |
-
-The card has `overflow: hidden`, so anything that does not fit is clipped rather than shown. If the controls disappear, the content is taller than the window — reduce a font size or grow the window height in `main.js` and the matching `body` rules in `index.html`.
-
-### Bass visualizer and reactive cover art
-
-Tuning lives in `startVisualization()` and `applyBassToArt()`:
-
-| Knob | Default | Effect |
-| --- | --- | --- |
-| `noiseGate` | `6` | Higher = ignores quieter bass, less twitch |
-| `smoothingTimeConstant` | `0.1` | Lower = snappier, less averaged |
-| `lastVizUpdate < 8` | `8` ms | Frame cap; raise to reduce CPU |
-| `applyBassToArt` `* 0.22` | `0.22` | Cover growth on a hit |
-| `applyBassToArt` `0.3` | `0.3` | How fast the cover returns to rest |
-| `Math.min(artScale, 1.22)` | `1.22` | Hard ceiling on cover scale |
-
-Cover art is anchored `transform-origin: 0% 100%` so a big hit grows up and to the left, into the card edge rather than over the title.
-
-## Tray only (no taskbar icon)
-
-The window is created with `skipTaskbar: true`, plus `type: 'toolbar'` on Linux because Cinnamon/Mint ignores `skipTaskbar` on normal windows. Closing the window hides it to the tray; only tray **Exit** quits.
-
-If the app stops responding to clicks after the Linux change, remove the `type: 'toolbar'` line in `createWindow()` — some window managers treat toolbar windows as non-focusable.
-
-## Save button / Liked Songs
-
-Default save target is **Liked Songs**.
-
-Pick another playlist in Spotify → sidebar **Mini Player** → **Save destination**. That choice is stored in a writable config (and `save-target.txt`) that updates when you change it.
-
-If the chosen playlist is missing or save fails, the app falls back to Liked Songs.
-
-## Global hotkeys
-
-Numeric **keypad** (not the top-row numbers), while the mini player is running:
-
-| Shortcut | Action |
-| --- | --- |
-| Ctrl + Numpad 8 | Play / pause |
-| Ctrl + Numpad 9 | Next |
-| Ctrl + Numpad 7 | Previous |
-| Ctrl + Numpad 4 | Save / like |
-
-## GIFs
-
-GIF artwork is optional and lives outside the portable app so updating or moving the binary never deletes your library:
-
-```text
-~/Documents/SoundCloud Mini Player/
-├── config.json
-└── *.gif
-```
-
-(If `Documents` does not exist, the folder is created in your home directory instead. GIFs bundled in an older `gifs/` folder are copied over on first launch.)
-
-- **Tray → Use GIFs** — checkbox toggle that turns the GIF layer on or off immediately, no restart.
-- **Tray → Open GIF Folder** — opens the folder so you can add or remove `.gif` files.
-
-Settings live in `config.json`: `enabled`, `files`, `gifRotateMs`, `fallbackLoopMs`, `durationMsByFile`.
-
-Track cover art still takes priority: when SoundCloud supplies artwork, it replaces the GIF until the cover is unavailable again.
-
-## Spicetify
-
-Linux:
-
-```bash
+git clone https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel.git
+cd reupload-of-my-Soundcloud-Panel
 bash scripts/install-spicetify-extension.sh
 spicetify apply
 ```
 
-Windows:
+Then restart Spotify. More in [spicetify/README.md](spicetify/README.md).
 
-```powershell
-.\scripts\install-spicetify-extension.ps1
-spicetify apply
+## Use it
+
+Drag the card anywhere. Closing it hides it to the tray; only tray → **Exit** quits.
+
+| Keys (numeric keypad) | Action |
+| --- | --- |
+| Ctrl + 8 | Play / pause |
+| Ctrl + 9 | Next |
+| Ctrl + 7 | Previous |
+| Ctrl + 4 | Save / like |
+
+**Save** goes to Liked Songs. To pick another playlist: Spotify sidebar → **Mini Player** → **Save destination** (needs Spicetify).
+
+**GIFs** can replace the cover. Tray → **Use GIFs** switches them, and **Open GIF Folder** shows where they live (`~/Documents/SoundCloud Mini Player`). `config.json` there takes `enabled`, `files` and `gifRotateMs`. With GIFs off, or none in the folder, you see the track's cover.
+
+The bridge listens on `127.0.0.1:8765` (`SOUNDCLOUD_MINI_PLAYER_WS_PORT` changes it) and only accepts the SoundCloud and Spotify pages, browser extensions and local programs. Pages that hide their address are let in too, because version 3.3 of the Firefox add-on does that; they can report a track but not see or change your save playlist. If the card says "Port in use", another copy is running.
+
+## Build it
+
+Get the code with `git` or the [GitHub CLI](https://cli.github.com):
+
+```bash
+git clone https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel.git
+# or
+gh repo clone xmdte93036/reupload-of-my-Soundcloud-Panel
+cd reupload-of-my-Soundcloud-Panel
 ```
 
-Restart Spotify after apply. Details: [spicetify/README.md](spicetify/README.md).
+### The app
+
+Needs [Blood](https://github.com/anomalyco/blood) 0.0.27 and Clang 16 or newer.
+
+```bash
+sudo apt install clang lld libgtk-3-dev
+curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+cd blood
+blood test
+blood build player.main -o ../soundcloud-mini-player
+cd ..
+./soundcloud-mini-player
+```
+
+The plain program needs the `assets` folder next to it. `./scripts/build-app.sh` packs both into an AppImage in `release/`; it also needs [appimagetool](https://github.com/AppImage/appimagetool/releases).
+
+| File in `blood/` | What it does |
+| --- | --- |
+| `main.blood` | The loop: browser, clicks, keys, tray, sound, drawing |
+| `card.blood` | Draws the card. Sizes and positions are here |
+| `theme.blood` | The five themes' colours |
+| `spectrum.blood` | Sound to bar heights and cover beat |
+| `track.blood` | Cleans titles, splits `Artist - Title` and `feat.` |
+| `bridge.blood`, `ws.blood` | The WebSocket server |
+| `window.blood` | GTK window, tray icon, global keys |
+| `settings.blood` | Theme, save target and GIF files |
+| `snapshot.blood` | Renders every theme to PNG: `blood run player.snapshot.main -- ../assets OUT_DIR` |
+
+### The browser extension
+
+```bash
+./scripts/build-extension.sh
+```
+
+- **Chrome, Edge, Brave:** load `dist/extension-chrome` unpacked.
+- **Firefox:** `about:debugging` → **Load Temporary Add-on** → `dist/extension-firefox/manifest.json`. It is gone after a restart.
+
+| File in `extension/` | What it does |
+| --- | --- |
+| `background.js` | One connection to the player per music tab |
+| `link.js` | Reports the track, runs the player's commands |
+| `soundcloud.js`, `spotify.js` | Where each site keeps its title, cover and buttons. Fix these when a site changes |
+
+`node --test tests/*.js` tests the extension and the Spicetify bridge.
+
+## The old Electron version
+
+`main.js`, `server.js`, `index.html` and `package.json` are the 3.3.0 app this one replaces, and still the only version for Windows. Its guide is in the [3.3.0 README](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/blob/v3.3.0/README.md).
 
 ## Contributing
 

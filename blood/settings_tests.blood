@@ -1,0 +1,16 @@
+namespace player
+
+test "the GIF switch keeps the other keys" {
+    let v = std.json.Value.parse("{\"enabled\": false, \"files\": [\"a.gif\"], \"mine\": 3}")?
+    let w = std.json.Value.parse(with_enabled(v, true))?
+    assert w.get("enabled")?.as_bool() == .Some(true)
+    assert w.get("mine")?.as_u64() == .Some(3)
+    assert w.get("files")?.encode() == "[\"a.gif\"]"
+}
+
+test "playlist links and ids become URIs" {
+    assert playlist_uri("https://open.spotify.com/playlist/53AibsGzo8cz7rRZ?si=x") == "spotify:playlist:53AibsGzo8cz7rRZ"
+    assert playlist_uri("53AibsGzo8cz7rRZ") == "spotify:playlist:53AibsGzo8cz7rRZ"
+    assert playlist_uri(" spotify:playlist:abc ") == "spotify:playlist:abc"
+    assert playlist_uri("") == ""
+}

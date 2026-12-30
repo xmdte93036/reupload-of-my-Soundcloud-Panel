@@ -1,0 +1,115 @@
+/// Turns the raw track text the browser sends into the title and artist lines on the card.
+namespace player
+
+pub struct Track {
+    song: str = ""
+    artist: str = ""
+    art: str = ""
+    playing: bool = false
+}
+
+pub struct Lines { title: str, artist: str }
+
+/// Whether the page has not told us anything useful yet.
+pub fn Track.is_unknown(t: Track) -> bool {
+    known(t.song, "Unknown Track").is_empty() && known(t.artist, "Unknown Artist").is_empty()
+}
+
+priv fn known(s: str, placeholder: str) -> str {
+    let t = s.trim()
+    if t.eq(placeholder) { "" } else { t }
+}
+
+priv const LABELS: [str; 4] = ["current track", "now playing", "track", "playing"]
+
+/// Drops a leading "Now playing:" style label.
+priv fn strip_label(s: str) -> str {
+    for label in LABELS {
+        if s.len() > label.len() && s.is_char_boundary(label.len())
+            && std.text.eq_ignore_ascii_case(s[0..label.len()], label) {
+            let rest = s[label.len()..s.len()].trim()
+            if rest.starts_with(":") { return rest[1..rest.len()].trim() }
+        }
+    }
+    s.trim()
+}
+
+/// SoundCloud sometimes doubles the text ("SongSong"); keep one copy.
+priv fn undouble(s: str) -> str {
+    let out = s.clone()
+    while out.len() >= 4 && out.len() % 2 == 0 {
+        let half = out.len() / 2
+        if !out.is_char_boundary(half) || out[0..half] != out[half..out.len()] { break }
+        out = out[0..half].trim()
+    }
+    out
+}
+
+/// "Artist - Title" (any dash), when both sides look plausible.
+priv fn split_dash(s: str) -> Option<Lines> {
+    let best: Option<Lines> = .None
+    let at = s.len()
+    for dash in [" - ", " – ", " — "] {
+        let i = s.find(dash) ?? at
+        if i < at && i > 0 && i <= 80 {
+            let left = s[0..i].trim()
+            let right = s[i + dash.len()..s.len()].trim()
+            if !left.is_empty() && !right.is_empty() && right.len() <= 160 {
+                at = i
+                best = .Some(Lines { title: right, artist: left })
+            }
+        }
+    }
+    best
+}
+
+priv fn split_slash(s: str) -> Option<Lines> {
+    let i = s.find(" / ") ?? 0
+    if i == 0 || i > 120 { return .None }
+    let left = s[0..i].trim()
+    let right = s[i + 3..s.len()].trim()
+    if left.is_empty() || right.is_empty() { return .None }
+    .Some(Lines { title: right, artist: left })
+}
+
+/// Splits "Song (feat. X)" into "Song" and "X".
+priv fn split_feat(s: str) -> (str, str) {
+    let low = std.text.ascii_lower_str(s)
+    let at = low.len()
+    let skip: u64 = 0
+    for mark in ["featuring ", "feat. ", "feat ", "ft. ", "ft "] {
+        for lead in ["(", "[", " "] {
+            let i = low.find("$lead$mark") ?? low.len()
+            if i < at { at = i; skip = lead.len() + mark.len() }
+        }
+    }
+    if at == 0 || at >= low.len() { return (s.clone(), "") }
+    let title = s[0..at].trim()
+    let tail = s[at + skip..s.len()].trim()
+    // Text after a closing bracket ("Song (feat. X) [Remix]") means this is not a plain suffix.
+    let close = tail.find(")") ?? (tail.find("]") ?? tail.len())
+    if close + 1 < tail.len() || title.is_empty() { return (s.clone(), "") }
+    (title, tail[0..close].trim())
+}
+
+/// The two text lines the card shows for `t`.
+pub fn lines(t: Track) -> Lines {
+    let title = undouble(strip_label(known(t.song, "Unknown Track")))
+    let artist = known(t.artist, "Unknown Artist")
+    if split_slash(title) is .Some(p) {
+        if artist.is_empty() || std.text.eq_ignore_ascii_case(p.artist, artist) {
+            title = p.title.clone()
+            artist = p.artist.clone()
+        }
+    }
+    // A title carrying its own "Artist - Title" beats the uploader's name.
+    if split_dash(title) is .Some(p) {
+        title = p.title.clone()
+        artist = p.artist.clone()
+    }
+    let (clean, feat) = split_feat(title)
+    if !feat.is_empty() {
+        artist = if artist.is_empty() { "feat. $feat" } else { "$artist • feat. $feat" }
+    }
+    Lines { title: if clean.is_empty() { "Waiting for a track…" } else { clean }, artist }
+}

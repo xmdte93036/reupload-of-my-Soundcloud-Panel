@@ -120,6 +120,12 @@
   font: inherit;
 }
 
+/* The open list is drawn on white, so it needs a solid colour of its own. */
+.scmp-select option {
+  background: #282828;
+  color: #fff;
+}
+
 .scmp-hint--error {
   color: #f59b23;
 }

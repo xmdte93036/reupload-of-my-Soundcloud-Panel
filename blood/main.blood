@@ -1,0 +1,404 @@
+/// SoundCloud Mini Player. One loop: collect what GTK, the browser and the sound card left,
+/// then redraw if anything on the card changed.
+namespace player
+
+@derive(std.Json)
+priv struct Command {
+    action: str
+    timestamp: i64
+    @std.Json(omit_empty) savePlaylistUri: str = ""
+    @std.Json(omit_empty) savePlaylistName: str = ""
+}
+
+@derive(std.Json)
+priv struct ConfigReply { r#type: str, timestamp: i64, savePlaylistUri: str, savePlaylistName: str }
+
+/// The system's sound output, read from PulseAudio or PipeWire through `parec`.
+priv struct Sound {
+    /// Empty, or the one running recorder.
+    child: Vec<std.sys.IoChild> = []
+    bytes: std.bytes.Bytes
+    retry_at: u64 = 0
+}
+
+/// Artwork being fetched, and what the card shows while there is none.
+priv struct Art {
+    url: str = ""
+    /// Empty, or the one running download.
+    fetch: Vec<std.sys.IoChild> = []
+    gifs: Gifs
+    index: u64 = 0
+    /// The playing GIF and its place in it. Both 0 when a cover (or nothing) is shown.
+    animation: u64 = 0
+    frame: u64 = 0
+    next_gif: u64 = 0
+}
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// The assets folder: next to the program, or one or two levels up when run from a checkout.
+priv fn find_assets() -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let exe = std.sys.Process.self_path() ?? "."
+    let here = std.path.parent(exe) ?? "."
+    let named = std.sys.Env.var("PLAYER_ASSETS") ?? ""
+    for dir in [named, "$here/assets", "$here/../assets", "assets", "../assets"] {
+        if !dir.is_empty() && (std.sys.Fs.exists("$dir/ui-icons/close.png") ?? false) { return dir.clone() }
+    }
+    "assets"
+}
+
+/// Runs `cmd` in the background in place of whatever `slot` held.
+priv fn start(mut slot: Vec<std.sys.IoChild>, cmd: std.sys.Command, stdout: std.sys.Stream) needs { std.sys.Process } {
+    stop(mut slot)
+    if (try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: stdout.clone(), stderr: .Null, own_group: false, reset_sigpipe: true
+    })) is .Ok(c) { slot.push(c) }
+}
+
+priv fn stop(mut slot: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    while slot.len() > 0 { let _ = try { slot.pop()?.abort() } }
+}
+
+priv fn Sound.start(mut s: Sound, now: u64) needs { std.sys.Process } {
+    s.retry_at = now + 3 * SECOND
+    let cmd = std.sys.command("parec")
+    for a in ["--device=@DEFAULT_MONITOR@", "--format=float32le", "--rate=48000", "--channels=1", "--latency-msec=15", "--client-name=SoundCloud Mini Player"] {
+        std.sys.arg(mut cmd, a)
+    }
+    start(mut s.child, cmd, .Capture)
+}
+
+/// Reads what has been played. Returns the latest window of samples once there is one.
+priv fn Sound.poll(mut s: Sound, now: u64) -> Option<Vec<f32>> needs { std.sys.Process } {
+    let window = FFT_N * 4
+    if s.child.is_empty() {
+        if now >= s.retry_at { s.start(now) }
+        return .None
+    }
+    let ended = false
+    for _ in 0..16u64 {
+        let n = try { s.child[0].read_stdout_within(mut s.bytes, 0)? } catch {
+            std.sys.IoError { kind, .. } => { ended = !(kind is .TimedOut); break }
+        }
+        if n == 0 { ended = true; break }
+    }
+    if ended {
+        stop(mut s.child)
+        s.bytes.clear()
+        s.retry_at = now + 3 * SECOND
+        return .None
+    }
+    if s.bytes.len() < window { return .None }
+    // Samples are whole 4-byte floats, so only ever drop a multiple of four.
+    s.bytes.consume((s.bytes.len() - window) / 4 * 4)
+    let b = s.bytes.view_of()
+    let out: Vec<f32> = Vec.with_capacity(FFT_N)
+    for i in 0..FFT_N {
+        let at = i * 4
+        out.push(std.f32.from_bits(b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24))
+    }
+    .Some(out)
+}
+
+/// Starts loading a new cover. Only https and inline images; the file lands in the cache.
+priv fn Art.request(mut a: Art, url: str, file: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    if a.url == url { return false }
+    a.url = url.clone()
+    stop(mut a.fetch)
+    if url.starts_with("data:image/") {
+        let at = url.find(";base64,") ?? url.len()
+        if at < url.len() {
+            let raw = std.enc.base64_decode_vec(std.bytes.of_str(url[at + 8..url.len()].clone()), .Standard) ?? []
+            let _ = try std.sys.Fs.write(file, raw)
+            return true
+        }
+    }
+    if url.starts_with("https://") {
+        // Artwork servers refuse requests that do not come from their own site.
+        let spotify = url.contains("scdn.co") || url.contains("spotify")
+        let cmd = std.sys.command("curl")
+        for arg in [
+            "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "15",
+            "--max-filesize", "10000000", "-e",
+            if spotify { "https://open.spotify.com/" } else { "https://soundcloud.com/" },
+            "-o", file.clone(), "--", url.clone(),
+        ] { std.sys.arg(mut cmd, arg) }
+        start(mut a.fetch, cmd, .Null)
+    }
+    false
+}
+
+/// True once a download has finished well.
+priv fn Art.arrived(mut a: Art) -> bool needs { std.sys.Process } {
+    if a.fetch.is_empty() { return false }
+    let exit = a.fetch[0].try_wait() ?? .None
+    if exit.is_none() { return false }
+    stop(mut a.fetch)
+    exit is .Some(std.sys.Exit.Code { code }) && code == 0
+}
+
+priv fn Art.gif_on(a: Art) -> bool { a.gifs.on && !a.gifs.files.is_empty() }
+
+/// Moves the GIF along. Returns a new picture for the card when the frame changed.
+priv fn Art.gif_step(mut a: Art, now: u64) -> Option<u64> needs { Gfx, Anim } {
+    let fresh = false
+    if a.animation == 0 || (now >= a.next_gif && a.gifs.files.len() > 1) {
+        a.stop_gif()
+        a.index = (a.index + 1) % a.gifs.files.len()
+        a.animation = open_animation(a.gifs.files[a.index])
+        a.next_gif = now + a.gifs.every_ms * 1_000_000
+        if a.animation == 0 {
+            // Unreadable file: leave it out until the library is read again.
+            let _ = try a.gifs.files.remove(a.index)
+            return .None
+        }
+        a.frame = Anim.frames(a.animation, 0)
+        fresh = true
+    }
+    if Anim.advance(a.frame, 0) == 0 && !fresh { return .None }
+    .Some(gif_picture(Anim.picture(a.frame)))
+}
+
+priv fn Art.stop_gif(mut a: Art) needs { Gfx } {
+    if a.frame != 0 { Gfx.unref(a.frame) }
+    if a.animation != 0 { Gfx.unref(a.animation) }
+    a.frame = 0
+    a.animation = 0
+}
+
+/// The words under the title.
+priv fn status_line(bridge: Bridge, t: Track) -> str {
+    if !bridge.is_open() { return "Port in use" }
+    if t.is_unknown() { return "Play or reload" }
+    if t.playing { "Playing" } else { "Paused" }
+}
+
+/// Applies a track message on top of what is known: a missing field keeps its old value.
+pub fn Track.merge(mut t: Track, v: std.json.Value) {
+    if (v.get("song") ?? .Null).as_str() is .Some(s) {
+        if s != t.song { t.artist = "" }
+        t.song = s
+    }
+    if (v.get("artist") ?? .Null).as_str() is .Some(s) {
+        if s != "Unknown Artist" || t.artist.is_empty() { t.artist = s }
+    }
+    if v.get_view("albumArt").is_some() { t.art = (v.get("albumArt") ?? .Null).as_str() ?? "" }
+    if (v.get("isPlaying") ?? .Null).as_bool() is .Some(b) { t.playing = b }
+}
+
+priv fn send(mut bridge: Bridge, to: u64, action: str, target: SaveTarget) needs { std.os.Libc, std.sys.Clock } {
+    let c = Command { action: action.clone(), timestamp: wall_ms() }
+    if action == "like" && bridge.trusts(to) {
+        c.savePlaylistUri = target.savePlaylistUri.clone()
+        c.savePlaylistName = if target.savePlaylistUri.is_empty() { "" } else { target.savePlaylistName.clone() }
+    }
+    bridge.send(to, std.json.encode(c))
+}
+
+pub fn main() -> u8 {
+    provide { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
+        // Nothing here speaks to screen readers yet, and the bridge costs a message per frame.
+        let _ = Gtk.setenv(c"NO_AT_BRIDGE", c"1", 1)
+        Gtk.program(c"soundcloud-mini-player")
+        // Wayland has no always-on-top or global keys; XWayland gives both.
+        Gtk.backends(c"x11")
+        if Gtk.init_check(0, 0) == 0 {
+            std.sys.Stdio.eprintln("SoundCloud Mini Player needs a desktop session (X11 or XWayland).")
+            return 1
+        }
+        run()
+    }
+    0
+}
+
+priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
+    let paths = Paths.find()
+    let assets = find_assets()
+    let theme_name = paths.theme()
+    let target = paths.save_target()
+    let cover_file = "${paths.cache}/cover"
+    let port = (std.num.parse_u64(std.sys.Env.var("SOUNDCLOUD_MINI_PLAYER_WS_PORT") ?? "") ?? 8765).to_u16()
+    let bridge = Bridge.open(port)
+    let art = Art { gifs: paths.gifs() }
+    let shell = Shell.open(open_image("$assets/wd.png"), art.gifs.on)
+    let card = Card.new(assets, theme_name, Gtk.scale(shell.window).to_f64())
+    shell.attach(card.surface)
+
+    let sound = Sound { bytes: std.bytes.Bytes.new() }
+    let spectrum = Spectrum.new()
+    let track = Track {}
+    let source: u64 = 0
+    let scene = Scene { status: status_line(bridge, track) }
+    card.set_text(scene)
+    card.draw(scene, spectrum)
+    shell.reveal()
+
+    let visible = true
+    let pointer: (f64, f64) = (50_000.0, 50_000.0)
+    let last = std.sys.Clock.now()
+    let running = true
+    while running {
+        while Gtk.iterate(0, 0) != 0 {}
+        let now = std.sys.Clock.now()
+        let dt = (now - last).to_f64() / 1e9
+        last = now
+        let dirty = false
+
+        // The browser.
+        for m in bridge.poll() {
+            let v = std.json.Value.parse(m.text) ?? .Null
+            let kind = (v.get("type") ?? .Null).as_str() ?? ""
+            if kind.ends_with("spotify-config") && !m.trusted { continue }
+            if kind == "request-spotify-config" {
+                bridge.send(m.from, std.json.encode(ConfigReply {
+                    r#type: "spotify-config", timestamp: wall_ms()
+                    savePlaylistUri: target.savePlaylistUri.clone(), savePlaylistName: target.savePlaylistName.clone()
+                }))
+            } else if kind == "spotify-config" {
+                let next = SaveTarget.from_json(v)
+                if next != target { target = next; paths.save_save_target(target) }
+            } else if v.get_view("song").is_some() || v.get_view("isPlaying").is_some() {
+                let plays = (v.get("isPlaying") ?? .Null).as_bool() ?? false
+                // A paused tab must not talk over the one that is playing.
+                if m.from == source || plays || !track.playing || !bridge.has(source) {
+                    if m.from != source { track = Track {} }
+                    source = m.from
+                    track.merge(v)
+                    dirty = true
+                }
+            }
+        }
+        if track.playing && !bridge.has(source) { track.playing = false; dirty = true }
+        if dirty {
+            let l = lines(track)
+            if track.is_unknown() { l = Lines { title: "Press Play or Reload", artist: "" } }
+            if l.title != scene.title || l.artist != scene.artist { scene.time = 0.0 }
+            scene.title = l.title.clone()
+            scene.artist = l.artist.clone()
+            scene.playing = track.playing
+            scene.status = status_line(bridge, track)
+            card.set_text(scene)
+        }
+
+        // Artwork.
+        let old_url = art.url.clone()
+        let ready = art.request(track.art, cover_file) || art.arrived()
+        if art.gif_on() {
+            if visible && art.gif_step(now) is .Some(picture) { card.set_cover(picture); dirty = true }
+        } else if ready {
+            card.set_cover(fit_image(cover_file, 64.0, true))
+            dirty = true
+        } else if art.url != old_url {
+            card.set_cover(0)
+            dirty = true
+        }
+
+        // Clicks, keys and the tray.
+        let action: Option<u64> = .None
+        if take(shell.window, c"motion") is .Some(p) { pointer = unpack(p) }
+        if take(shell.window, c"press") is .Some(p) {
+            pointer = unpack(p)
+            scene.pressed = hit(pointer.0, pointer.1)
+            let (rx, ry) = unpack(take(shell.window, c"root") ?? 0)
+            let time = (take(shell.window, c"time") ?? 0).to_u32()
+            if scene.pressed.is_none() { Gtk.drag(shell.window, 1, rx.to_i32(), ry.to_i32(), time) }
+            dirty = true
+        }
+        if take(shell.window, c"release") is .Some(p) {
+            pointer = unpack(p)
+            let up = hit(pointer.0, pointer.1)
+            if up.is_some() && up == scene.pressed { action = up }
+            scene.pressed = .None
+            dirty = true
+        }
+        if take(shell.window, c"key") is .Some(code) {
+            if code == shell.keys[0] { action = .Some(2) }
+            if code == shell.keys[1] { action = .Some(3) }
+            if code == shell.keys[2] { action = .Some(1) }
+            if code == shell.keys[3] { action = .Some(0) }
+        }
+        let hide = take(shell.hide, c"hit").is_some() || take(shell.window, c"close").is_some()
+        match action {
+            .Some(0) => send(mut bridge, source, "like", target)
+            .Some(1) => send(mut bridge, source, "previous", target)
+            .Some(2) => {
+                send(mut bridge, source, if track.playing { "pause" } else { "play" }, target)
+                // Show it at once; the page confirms or corrects this in a moment.
+                if !track.is_unknown() && bridge.has(source) {
+                    track.playing = !track.playing
+                    scene.playing = track.playing
+                    scene.status = status_line(bridge, track)
+                    card.set_text(scene)
+                }
+            }
+            .Some(3) => send(mut bridge, source, "next", target)
+            .Some(4) => {
+                let at: u64 = 0
+                for i in 0..THEMES.len() { if THEMES[i] == theme_name { at = i } }
+                theme_name = THEMES[(at + 1) % THEMES.len()].clone()
+                card.set_theme(theme_name)
+                card.set_text(scene)
+                paths.save_theme(theme_name)
+            }
+            .Some(5) => hide = true
+            _ => {}
+        }
+        if action.is_some() { dirty = true }
+        if hide && visible { Gtk.hide(shell.window); visible = false }
+        let show = take(shell.show, c"hit").is_some()
+        if shell.tray_hit() || show {
+            visible = true
+            dirty = true
+            shell.reveal()
+        }
+        if take(shell.folder, c"hit").is_some() {
+            shell.open_folder(paths.gifs)
+        }
+        if take(shell.gifs, c"hit").is_some() {
+            paths.set_gifs(!art.gifs.on)
+            art.stop_gif()
+            art.gifs = paths.gifs()
+            card.set_cover(0)
+            // Forget the cover so it is fetched again when the GIFs go away.
+            art.url = ""
+            dirty = true
+        }
+        if take(shell.quit, c"hit").is_some() { running = false }
+
+        // Sound and motion.
+        if sound.poll(now) is .Some(samples) {
+            if visible {
+                let before = spectrum.bars.clone()
+                let grown = spectrum.art
+                spectrum.update(samples)
+                if (spectrum.art - grown).abs() > 0.002 { dirty = true }
+                for i in 0..BARS { if (spectrum.bars[i] - before[i]).abs() > 0.4 { dirty = true } }
+            }
+        }
+        let over = hit(pointer.0, pointer.1)
+        for i in 0..6u64 {
+            let goal = if over is .Some(o) && o == i { 1.0 } else { 0.0 }
+            let step = std.f64.clamp(goal - scene.hover[i], -dt / 0.2, dt / 0.2)
+            if step != 0.0 { scene.hover[i] += step; dirty = true }
+        }
+        let breath = scene.breath()
+        scene.time += dt
+        if card.scrolls() || (scene.playing && scene.breath() != breath) { dirty = true }
+        if dirty && visible {
+            card.draw(scene, spectrum)
+            Gtk.redraw(shell.window)
+        }
+        // shortcut: a fixed pace instead of waiting on file descriptors; wait on them if the
+        // idle wake-ups ever show up in a battery report.
+        let spent = ((std.sys.Clock.now() - now) / 1_000_000).to_i64()
+        let pace: i64 = if !visible { 100 } else if dirty { 16 } else { 25 }
+        std.sys.Clock.sleep(std.time.millis(if spent < pace { pace - spent } else { 1 }))
+    }
+    let Sound { child, .. } = move sound
+    for c in move child { c.abort() }
+    let Art { fetch, .. } = move art
+    for c in move fetch { c.abort() }
+    shell.drop_tray()
+}

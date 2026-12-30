@@ -1,0 +1,34 @@
+namespace player
+
+priv fn shown(song: str, artist: str) -> str {
+    let l = lines(Track { song: song.clone(), artist: artist.clone() })
+    "${l.title}|${l.artist}"
+}
+
+test "titles are cleaned the way the card shows them" {
+    assert shown("Midnight", "Ann") == "Midnight|Ann"
+    assert shown("Now Playing: Midnight", "Ann") == "Midnight|Ann"
+    assert shown("Track Record", "Ann") == "Track Record|Ann"
+    assert shown("NightNight", "Ann") == "Night|Ann"
+    assert shown("Bob - Midnight", "uploader99") == "Midnight|Bob"
+    assert shown("Bob – Midnight – Live", "x") == "Midnight – Live|Bob"
+    assert shown("Bob / Midnight", "Unknown Artist") == "Midnight|Bob"
+    assert shown("One / Two", "Ann") == "One / Two|Ann"
+}
+
+test "featured artists move to the artist line" {
+    assert shown("Midnight (feat. Cy)", "Ann") == "Midnight|Ann • feat. Cy"
+    assert shown("Midnight ft. Cy & Di", "Ann") == "Midnight|Ann • feat. Cy & Di"
+    assert shown("Midnight [Featuring Cy]", "") == "Midnight|feat. Cy"
+    assert shown("Midnight (feat. Cy) [Remix]", "Ann") == "Midnight (feat. Cy) [Remix]|Ann"
+    assert shown("Soft Lift Off", "Ann") == "Soft Lift Off|Ann"
+}
+
+test "empty, unknown and non-ASCII text is safe" {
+    assert Track {}.is_unknown()
+    assert Track { song: "Unknown Track", artist: "Unknown Artist" }.is_unknown()
+    assert !Track { song: "x" }.is_unknown()
+    assert shown("", "") == "Waiting for a track…|"
+    assert shown("夜夜", "é") == "夜|é"
+    assert shown("éa", "ß") == "éa|ß"
+}

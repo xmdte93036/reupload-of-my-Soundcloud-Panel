@@ -1,0 +1,127 @@
+/// The five looks. Every number here comes from the original card's CSS.
+namespace player
+
+@derive(Copy)
+pub struct Rgba { r: f64, g: f64, b: f64, a: f64 }
+
+priv fn rgba(r: u8, g: u8, b: u8, a: f64) -> Rgba {
+    Rgba { r: r.to_f64() / 255.0, g: g.to_f64() / 255.0, b: b.to_f64() / 255.0, a }
+}
+
+pub fn white(a: f64) -> Rgba { rgba(255, 255, 255, a) }
+pub fn black(a: f64) -> Rgba { rgba(0, 0, 0, a) }
+
+@derive(Copy)
+pub struct Stop { at: f64, color: Rgba }
+
+/// A soft ellipse of light near the top left; sizes and centre are fractions of the card.
+@derive(Copy)
+pub struct Glow { rx: f64, ry: f64, cx: f64, cy: f64, end: f64, color: Rgba }
+
+pub struct Theme {
+    text: f64 = 0.96
+    glow: Option<Glow>
+    angle: f64
+    card: Vec<Stop>
+    border: Rgba
+    rim: Rgba
+    gloss: Rgba
+    bar: [Rgba; 3]
+    shadow_y: f64
+    shadow_blur: f64
+    shadow: Rgba
+    ring: Rgba
+    art_gloss: Rgba
+}
+
+pub const THEMES: [str; 5] = ["regular", "transparent", "autumn", "winter", "kawaii"]
+
+pub fn theme(name: str) -> Theme {
+    match name {
+        "transparent" => Theme {
+            text: 0.95
+            glow: .None
+            angle: 180.0
+            card: [Stop { at: 0.0, color: rgba(10, 10, 14, 0.22) }]
+            border: white(0.16)
+            rim: rgba(255, 136, 64, 0.2)
+            gloss: white(0.12)
+            bar: [rgba(250, 250, 255, 0.92), rgba(220, 225, 255, 0.55), white(0.24)]
+            shadow_y: 6.0
+            shadow_blur: 26.0
+            shadow: black(0.4)
+            ring: black(0.0)
+            art_gloss: white(0.1)
+        }
+        "autumn" => Theme {
+            glow: .Some(Glow { rx: 1.0, ry: 0.9, cx: 0.12, cy: -0.1, end: 0.52, color: rgba(255, 160, 70, 0.11) })
+            angle: 165.0
+            card: [
+                Stop { at: 0.0, color: rgba(36, 30, 24, 0.94) },
+                Stop { at: 1.0, color: rgba(20, 18, 20, 0.95) },
+            ]
+            border: rgba(255, 200, 140, 0.14)
+            rim: rgba(255, 150, 60, 0.18)
+            gloss: rgba(255, 212, 160, 0.08)
+            bar: [rgba(255, 232, 210, 0.95), rgba(255, 168, 88, 0.62), rgba(255, 232, 210, 0.18)]
+            shadow_y: 5.0
+            shadow_blur: 20.0
+            shadow: rgba(40, 20, 0, 0.48)
+            ring: rgba(255, 160, 80, 0.12)
+            art_gloss: rgba(255, 200, 120, 0.12)
+        }
+        "winter" => Theme {
+            glow: .Some(Glow { rx: 1.0, ry: 0.92, cx: 0.14, cy: -0.12, end: 0.52, color: rgba(120, 210, 255, 0.12) })
+            angle: 158.0
+            card: [
+                Stop { at: 0.0, color: rgba(26, 32, 44, 0.94) },
+                Stop { at: 1.0, color: rgba(14, 20, 32, 0.96) },
+            ]
+            border: rgba(160, 210, 255, 0.14)
+            rim: rgba(140, 200, 255, 0.2)
+            gloss: rgba(215, 240, 255, 0.1)
+            bar: [rgba(235, 250, 255, 0.95), rgba(120, 200, 255, 0.62), rgba(235, 250, 255, 0.16)]
+            shadow_y: 5.0
+            shadow_blur: 22.0
+            shadow: rgba(0, 35, 60, 0.45)
+            ring: rgba(140, 200, 255, 0.14)
+            art_gloss: rgba(235, 250, 255, 0.12)
+        }
+        "kawaii" => Theme {
+            glow: .Some(Glow { rx: 1.0, ry: 0.94, cx: 0.12, cy: -0.08, end: 0.52, color: rgba(255, 158, 220, 0.14) })
+            angle: 165.0
+            card: [
+                Stop { at: 0.0, color: rgba(42, 28, 40, 0.94) },
+                Stop { at: 1.0, color: rgba(26, 20, 32, 0.96) },
+            ]
+            border: rgba(255, 170, 220, 0.16)
+            rim: rgba(255, 160, 220, 0.22)
+            gloss: rgba(255, 238, 250, 0.1)
+            bar: [rgba(255, 245, 252, 0.95), rgba(255, 145, 210, 0.62), rgba(255, 245, 252, 0.18)]
+            shadow_y: 5.0
+            shadow_blur: 22.0
+            shadow: rgba(60, 20, 50, 0.42)
+            ring: rgba(255, 158, 220, 0.16)
+            art_gloss: rgba(255, 230, 245, 0.12)
+        }
+        _ => Theme {
+            text: 0.97
+            glow: .Some(Glow { rx: 1.15, ry: 0.8, cx: 0.18, cy: -0.08, end: 0.54, color: rgba(255, 110, 40, 0.13) })
+            angle: 160.0
+            card: [
+                Stop { at: 0.0, color: rgba(38, 36, 44, 0.96) },
+                Stop { at: 0.48, color: rgba(18, 18, 24, 0.96) },
+                Stop { at: 1.0, color: rgba(26, 24, 34, 0.97) },
+            ]
+            border: white(0.095)
+            rim: rgba(255, 78, 0, 0.16)
+            gloss: white(0.1)
+            bar: [white(0.95), rgba(210, 225, 255, 0.6), white(0.2)]
+            shadow_y: 6.0
+            shadow_blur: 22.0
+            shadow: black(0.5)
+            ring: rgba(255, 85, 0, 0.08)
+            art_gloss: white(0.1)
+        }
+    }
+}

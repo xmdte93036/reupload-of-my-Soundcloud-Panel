@@ -55,6 +55,6 @@ fi
 
 echo
 echo "Usage:"
-echo "  1. Start the desktop mini player (npm start or the AppImage)."
+echo "  1. Start the desktop mini player."
 echo "  2. Restart Spotify after spicetify apply."
 echo "  3. Bridge starts with Spotify. Optional: open Mini Player in sidebar for status."

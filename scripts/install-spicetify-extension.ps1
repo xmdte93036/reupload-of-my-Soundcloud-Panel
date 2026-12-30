@@ -55,6 +55,6 @@ if ($spicetifyCmd) {
 
 Write-Host ""
 Write-Host "Usage:"
-Write-Host "  1. Start the desktop mini player (bridge on port 8765)."
+Write-Host "  1. Start the desktop mini player."
 Write-Host "  2. Restart Spotify after spicetify apply."
 Write-Host "  3. Bridge starts with Spotify (subfiles_extension). Optional: open Mini Player in sidebar for status."

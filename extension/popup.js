@@ -1,21 +1,17 @@
-// Popup script for theme selection
-document.addEventListener('DOMContentLoaded', () => {
-  const statusIndicator = document.getElementById('statusIndicator');
-  const statusText = document.getElementById('statusText');
+const HELP = {
+  on: ['Connected', 'The mini player follows this browser.'],
+  waiting: ['Mini player not found', 'Start the SoundCloud Mini Player app. This connects by itself.'],
+  none: ['No music tab', 'Open SoundCloud or Spotify. Reload the tab if it was already open.'],
+};
 
-  function setConnectionStatus(connected) {
-    const ok = !!connected;
-    statusIndicator.classList.toggle('connected', ok);
-    statusText.textContent = ok ? 'Connected' : 'Not Connected';
-  }
+function refresh() {
+  chrome.runtime.sendMessage('status', (state) => {
+    const kind = state?.connected ? 'on' : state?.tabs ? 'waiting' : 'none';
+    document.body.className = kind;
+    [document.getElementById('state').textContent, document.getElementById('help').textContent] = HELP[kind];
+  });
+}
 
-  function refreshConnectionStatus() {
-    chrome.runtime.sendMessage({ action: 'getConnectionStatus' }, (response) => {
-      setConnectionStatus(response && response.connected === true);
-    });
-  }
-
-  refreshConnectionStatus();
-  setInterval(refreshConnectionStatus, 3000);
-
-});
+document.getElementById('version').textContent = `v${chrome.runtime.getManifest().version}`;
+refresh();
+setInterval(refresh, 1000);

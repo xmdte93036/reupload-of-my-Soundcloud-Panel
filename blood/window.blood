@@ -1,0 +1,278 @@
+/// The GTK side: the floating window, the tray icon and the global keys.
+///
+/// C callbacks cannot touch Blood state, so each one leaves a number on a GObject and the main
+/// loop collects it with `take`.
+namespace player
+
+pub extern service Gtk {
+    fn backends(list: std.ffi.CStr) = "gdk_set_allowed_backends"
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "g_setenv"
+    fn program(name: std.ffi.CStr) = "g_set_prgname"
+    fn init_check(argc: u64, argv: u64) -> i32 = "gtk_init_check"
+    fn iterate(context: u64, block: i32) -> i32 = "g_main_context_iteration"
+    fn set_data(o: u64, key: std.ffi.CStr, value: u64) = "g_object_set_data"
+    fn steal_data(o: u64, key: std.ffi.CStr) -> u64 = "g_object_steal_data"
+    fn connect(o: u64, signal: std.ffi.CStr, cb: std.ffi.CFn<u64>, data: u64, free: u64, flags: i32) -> u64 = "g_signal_connect_data"
+
+    fn window(kind: i32) -> u64 = "gtk_window_new"
+    fn title(w: u64, t: std.ffi.CStr) = "gtk_window_set_title"
+    fn decorated(w: u64, on: i32) = "gtk_window_set_decorated"
+    fn resizable(w: u64, on: i32) = "gtk_window_set_resizable"
+    fn keep_above(w: u64, on: i32) = "gtk_window_set_keep_above"
+    fn skip_taskbar(w: u64, on: i32) = "gtk_window_set_skip_taskbar_hint"
+    fn skip_pager(w: u64, on: i32) = "gtk_window_set_skip_pager_hint"
+    fn type_hint(w: u64, hint: i32) = "gtk_window_set_type_hint"
+    fn position(w: u64, how: i32) = "gtk_window_set_position"
+    fn sticky(w: u64) = "gtk_window_stick"
+    fn icon(w: u64, image: u64) = "gtk_window_set_icon"
+    fn present(w: u64) = "gtk_window_present"
+    fn drag(w: u64, button: i32, x: i32, y: i32, time: u32) = "gtk_window_begin_move_drag"
+    fn size(w: u64, x: i32, y: i32) = "gtk_widget_set_size_request"
+    fn paintable(w: u64, on: i32) = "gtk_widget_set_app_paintable"
+    fn events(w: u64, mask: i32) = "gtk_widget_add_events"
+    fn screen(w: u64) -> u64 = "gtk_widget_get_screen"
+    fn rgba_visual(screen: u64) -> u64 = "gdk_screen_get_rgba_visual"
+    fn visual(w: u64, v: u64) = "gtk_widget_set_visual"
+    fn scale(w: u64) -> i32 = "gtk_widget_get_scale_factor"
+    fn show_all(w: u64) = "gtk_widget_show_all"
+    fn hide(w: u64) = "gtk_widget_hide"
+    fn redraw(w: u64) = "gtk_widget_queue_draw"
+
+    fn file_uri(path: std.ffi.CStr, host: u64, err: u64) -> u64 = "g_filename_to_uri"
+    fn open_uri(w: u64, uri: u64, time: u32, err: u64) -> i32 = "gtk_show_uri_on_window"
+    fn free(p: u64) = "g_free"
+
+    fn tray(image: u64) -> u64 = "gtk_status_icon_new_from_pixbuf"
+    fn tray_tip(t: u64, text: std.ffi.CStr) = "gtk_status_icon_set_tooltip_text"
+    fn tray_visible(t: u64, on: i32) = "gtk_status_icon_set_visible"
+    fn menu() -> u64 = "gtk_menu_new"
+    fn item(label: std.ffi.CStr) -> u64 = "gtk_menu_item_new_with_label"
+    fn check(label: std.ffi.CStr) -> u64 = "gtk_check_menu_item_new_with_label"
+    fn set_checked(i: u64, on: i32) = "gtk_check_menu_item_set_active"
+    fn separator() -> u64 = "gtk_separator_menu_item_new"
+    fn append(menu: u64, item: u64) = "gtk_menu_shell_append"
+    fn popup(menu: u64, shell: u64, item: u64, at: std.ffi.CFn<u64>, data: u64, button: u32, time: u32) = "gtk_menu_popup"
+    @c_symbol("gtk_status_icon_position_menu") fn beside_tray() -> std.ffi.CFn<u64>
+
+    fn root() -> u64 = "gdk_get_default_root_window"
+    fn display() -> u64 = "gdk_x11_get_default_xdisplay"
+    fn xid(w: u64) -> u64 = "gdk_x11_window_get_xid"
+    fn trap_push() = "gdk_error_trap_push"
+    fn trap_pop() -> i32 = "gdk_error_trap_pop"
+    fn filter(w: u64, cb: std.ffi.CFn<u64>, data: u64) = "gdk_window_add_filter"
+    fn keycode(display: u64, keysym: u64) -> u8 = "XKeysymToKeycode"
+    fn grab(display: u64, key: i32, mods: u32, window: u64, owner: i32, pointer: i32, keyboard: i32) -> i32 = "XGrabKey"
+
+    @c_symbol("player_on_draw") fn on_draw() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_press") fn on_press() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_release") fn on_release() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_motion") fn on_motion() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_leave") fn on_leave() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_close") fn on_close() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_hit") fn on_hit() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_tray_menu") fn on_tray_menu() -> std.ffi.CFn<u64>
+    @c_symbol("player_on_key") fn on_key() -> std.ffi.CFn<u64>
+}
+
+/// The start of GdkEventButton, and of GdkEventMotion up to `y`.
+@repr(C) @derive(Copy)
+pub struct Pointer {
+    kind: i32, window: u64, sent: i8, time: u32, x: f64, y: f64
+    axes: u64, state: u32, button: u32, device: u64, root_x: f64, root_y: f64
+}
+
+@repr(C) @derive(Copy)
+pub struct Moved { kind: i32, window: u64, sent: i8, time: u32, x: f64, y: f64 }
+
+/// XKeyEvent on 64-bit Linux.
+@repr(C) @derive(Copy)
+pub struct Key {
+    kind: i32, serial: u64, sent: i32, display: u64, window: u64, root: u64, sub: u64
+    time: u64, x: i32, y: i32, root_x: i32, root_y: i32, state: u32, code: u32
+}
+
+/// Two small numbers in one nonzero word, since a stored 0 reads back as "nothing".
+pub fn pack(x: f64, y: f64) -> u64 {
+    let a = std.f64.clamp(x, 0.0, 60_000.0).to_u64()
+    let b = std.f64.clamp(y, 0.0, 60_000.0).to_u64()
+    (1 << 32) | (a << 16) | b
+}
+
+pub fn unpack(v: u64) -> (f64, f64) { (((v >> 16) & 0xffff).to_f64(), (v & 0xffff).to_f64()) }
+
+@c_fn("player_on_draw")
+pub fn on_draw(_w: u64, cr: u64, surface: u64) -> i32 needs { Gfx } {
+    Gfx.operator(cr, 1)
+    Gfx.source_surface(cr, surface, 0.0, 0.0)
+    Gfx.paint(cr)
+    1
+}
+
+@c_fn("player_on_press")
+pub fn on_press(w: u64, e: Pointer, _data: u64) -> i32 needs { Gtk } {
+    // Kind 4 is a plain press; a double click also sends extra kinds we do not want.
+    if e.button == 1 && e.kind == 4 {
+        Gtk.set_data(w, c"press", pack(e.x, e.y))
+        Gtk.set_data(w, c"root", pack(e.root_x, e.root_y))
+        Gtk.set_data(w, c"time", e.time.to_u64())
+    }
+    1
+}
+
+@c_fn("player_on_release")
+pub fn on_release(w: u64, e: Pointer, _data: u64) -> i32 needs { Gtk } {
+    if e.button == 1 { Gtk.set_data(w, c"release", pack(e.x, e.y)) }
+    1
+}
+
+@c_fn("player_on_motion")
+pub fn on_motion(w: u64, e: Moved, _data: u64) -> i32 needs { Gtk } {
+    Gtk.set_data(w, c"motion", pack(e.x, e.y))
+    1
+}
+
+@c_fn("player_on_leave")
+pub fn on_leave(w: u64, _e: u64, _data: u64) -> i32 needs { Gtk } {
+    Gtk.set_data(w, c"motion", pack(50_000.0, 50_000.0))
+    1
+}
+
+/// Alt+F4 and friends hide the player; only the tray's Exit quits.
+@c_fn("player_on_close")
+pub fn on_close(w: u64, _e: u64, _data: u64) -> i32 needs { Gtk } {
+    Gtk.set_data(w, c"close", 1)
+    1
+}
+
+/// A menu item was chosen, or the tray icon clicked.
+@c_fn("player_on_hit")
+pub fn on_hit(o: u64, _data: u64) needs { Gtk } { Gtk.set_data(o, c"hit", 1) }
+
+@c_fn("player_on_tray_menu")
+pub fn on_tray_menu(tray: u64, button: u32, time: u32, menu: u64) needs { Gtk } {
+    Gtk.popup(menu, 0, 0, Gtk.beside_tray(), tray, button, time)
+}
+
+@c_fn("player_on_key")
+pub fn on_key(x: Key, _e: u64, w: u64) -> i32 needs { Gtk } {
+    if x.kind != 2 { return 0 }
+    Gtk.set_data(w, c"key", x.code.to_u64())
+    2
+}
+
+pub struct Shell {
+    window: u64
+    show: u64
+    gifs: u64
+    folder: u64
+    hide: u64
+    quit: u64
+    priv tray: u64
+    /// Keycodes of keypad 8, 9, 7 and 4.
+    keys: [u64; 4]
+}
+
+/// Collects and clears what a callback left.
+pub fn take(o: u64, key: std.ffi.CStr) -> Option<u64> needs { Gtk } {
+    let v = Gtk.steal_data(o, key)
+    if v == 0 { .None } else { .Some(v) }
+}
+
+priv fn add_item(menu: u64, item: u64, signal: std.ffi.CStr) -> u64 needs { Gtk } {
+    let _ = Gtk.connect(item, signal, Gtk.on_hit(), 0, 0, 0)
+    Gtk.append(menu, item)
+    item
+}
+
+pub fn Shell.open(icon: u64, gifs_on: bool) -> Shell needs { Gtk } {
+    let w = Gtk.window(0)
+    Gtk.title(w, c"SoundCloud Mini Player")
+    Gtk.decorated(w, 0)
+    Gtk.resizable(w, 0)
+    Gtk.keep_above(w, 1)
+    Gtk.skip_taskbar(w, 1)
+    Gtk.skip_pager(w, 1)
+    Gtk.type_hint(w, 5)
+    Gtk.position(w, 1)
+    Gtk.sticky(w)
+    Gtk.size(w, W.to_i32(), H.to_i32())
+    Gtk.paintable(w, 1)
+    let visual = Gtk.rgba_visual(Gtk.screen(w))
+    if visual != 0 { Gtk.visual(w, visual) }
+    // Pointer motion, button press, button release and leave.
+    Gtk.events(w, 4 | 256 | 512 | 8192)
+    let _ = Gtk.connect(w, c"button-press-event", Gtk.on_press(), 0, 0, 0)
+    let _ = Gtk.connect(w, c"button-release-event", Gtk.on_release(), 0, 0, 0)
+    let _ = Gtk.connect(w, c"motion-notify-event", Gtk.on_motion(), 0, 0, 0)
+    let _ = Gtk.connect(w, c"leave-notify-event", Gtk.on_leave(), 0, 0, 0)
+    let _ = Gtk.connect(w, c"delete-event", Gtk.on_close(), 0, 0, 0)
+
+    let menu = Gtk.menu()
+    let show = add_item(menu, Gtk.item(c"Show Player"), c"activate")
+    let check = Gtk.check(c"Use GIFs")
+    Gtk.set_checked(check, if gifs_on { 1 } else { 0 })
+    let gifs = add_item(menu, check, c"toggled")
+    let folder = add_item(menu, Gtk.item(c"Open GIF Folder"), c"activate")
+    let hide = add_item(menu, Gtk.item(c"Hide Player"), c"activate")
+    Gtk.append(menu, Gtk.separator())
+    let quit = add_item(menu, Gtk.item(c"Exit"), c"activate")
+    Gtk.show_all(menu)
+    let tray: u64 = 0
+    if icon != 0 {
+        Gtk.icon(w, icon)
+        tray = Gtk.tray(icon)
+        Gtk.tray_tip(tray, c"SoundCloud Mini Player")
+        let _ = Gtk.connect(tray, c"activate", Gtk.on_hit(), 0, 0, 0)
+        let _ = Gtk.connect(tray, c"popup-menu", Gtk.on_tray_menu(), menu, 0, 0)
+    }
+    Shell { window: w, show, gifs, folder, hide, quit, tray, keys: grab_keys(w) }
+}
+
+/// Ctrl plus keypad 8, 9, 7 and 4, whatever Caps Lock and Num Lock are doing.
+priv fn grab_keys(w: u64) -> [u64; 4] needs { Gtk } {
+    let display = Gtk.display()
+    let root = Gtk.root()
+    let codes: [u64; 4] = [0; 4]
+    let keysyms: [u64; 4] = [0xffb8, 0xffb9, 0xffb7, 0xffb4]
+    // Another program may own a key already; without the trap X would end this one.
+    Gtk.trap_push()
+    for i in 0..4u64 {
+        let code = Gtk.keycode(display, keysyms[i])
+        codes[i] = code.to_u64()
+        if code != 0 {
+            for locks in [4u32, 4 | 2, 4 | 16, 4 | 2 | 16] {
+                let _ = Gtk.grab(display, code.to_i32(), locks, Gtk.xid(root), 0, 1, 1)
+            }
+        }
+    }
+    let _ = Gtk.trap_pop()
+    Gtk.filter(root, Gtk.on_key(), w)
+    codes
+}
+
+pub fn Shell.tray_hit(s: Shell) -> bool needs { Gtk } { s.tray != 0 && take(s.tray, c"hit").is_some() }
+
+/// Puts the window on screen, above the others.
+pub fn Shell.reveal(s: Shell) needs { Gtk } {
+    Gtk.show_all(s.window)
+    Gtk.keep_above(s.window, 1)
+    Gtk.present(s.window)
+}
+
+/// The window shows `surface` from now on.
+pub fn Shell.attach(s: Shell, surface: u64) needs { Gtk } {
+    let _ = Gtk.connect(s.window, c"draw", Gtk.on_draw(), surface, 0, 0)
+}
+
+pub fn Shell.drop_tray(s: Shell) needs { Gtk } { if s.tray != 0 { Gtk.tray_visible(s.tray, 0) } }
+
+/// Opens `dir` in the file manager.
+pub fn Shell.open_folder(s: Shell, dir: str) needs { Gtk } {
+    provide { std.mem.Arena } {
+        let uri = try { Gtk.file_uri(std.ffi.CStr.from_str(dir)?, 0, 0) } catch { std.Malformed { .. } => 0 }
+        if uri != 0 {
+            let _ = Gtk.open_uri(s.window, uri, 0, 0)
+            Gtk.free(uri)
+        }
+    }
+}

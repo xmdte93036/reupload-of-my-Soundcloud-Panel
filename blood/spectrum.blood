@@ -1,0 +1,69 @@
+/// The visualizer: the same spectrum a browser's AnalyserNode gives, mapped to the card's bars.
+namespace player
+
+pub const RATE: f64 = 48000.0
+pub const FFT_N: u64 = 1024
+pub const BARS: u64 = 40
+
+pub struct Spectrum {
+    /// Bar heights in percent of the card.
+    bars: Vec<f64>
+    /// How far the cover has grown on the beat, from 1.0.
+    art: f64 = 1.0
+    priv smooth: Vec<f64>
+    priv window: Vec<f64>
+}
+
+pub fn Spectrum.new() -> Spectrum {
+    Spectrum { bars: Vec.filled(BARS, 8.0), smooth: Vec.filled(FFT_N / 2, 0.0), window: [blackman(i) for i in 0..FFT_N] }
+}
+
+pub fn Spectrum.idle(mut s: Spectrum) {
+    for b in mut s.bars { b = 8.0 }
+    s.art = 1.0
+}
+
+priv fn blackman(i: u64) -> f64 {
+    let x = 2.0 * std.f64.PI * i.to_f64() / FFT_N.to_f64()
+    0.42 - 0.5 * std.f64.cos(x) + 0.08 * std.f64.cos(2.0 * x)
+}
+
+/// Each bin's level from 0 to 255, over -100..-30 dB with a Blackman window.
+pub fn Spectrum.levels(mut s: Spectrum, samples: [f32]) -> Vec<f64> {
+    let n = FFT_N.to_f64()
+    let re: Vec<f32> = Vec.with_capacity(FFT_N)
+    let im: Vec<f32> = Vec.filled(FFT_N, 0.0)
+    for i in 0..FFT_N {
+        re.push((samples[i].to_f64() * s.window[i]).to_f32())
+    }
+    audio.fft_radix2_inplace(mut re, mut im, FFT_N)
+    let out: Vec<f64> = Vec.with_capacity(FFT_N / 2)
+    for i in 0..FFT_N / 2 {
+        let mag = std.f64.hypot(re[i].to_f64(), im[i].to_f64()) / n
+        s.smooth[i] = 0.1 * s.smooth[i] + 0.9 * mag
+        let db = if s.smooth[i] > 0.0 { 20.0 * std.f64.log10(s.smooth[i]) } else { -1000.0 }
+        out.push(std.f64.clamp((db + 100.0) * 255.0 / 70.0, 0.0, 255.0).floor())
+    }
+    out
+}
+
+pub fn Spectrum.update(mut s: Spectrum, samples: [f32]) {
+    let lv = s.levels(samples)
+    // Bins 1 to 3 are about 47 to 141 Hz: kick and bass. Jump up at once, fall back over frames.
+    let bass = std.f64.max(lv[1], std.f64.max(lv[2], lv[3]))
+    let target = if bass < 6.0 { 1.0 } else { 1.0 + std.f64.pow(bass / 255.0, 0.55) * 0.22 }
+    s.art = if target > s.art { target } else { s.art + (target - s.art) * 0.3 }
+    let bin_hz = RATE / FFT_N.to_f64()
+    let n = BARS.to_f64()
+    for i in 0..BARS {
+        // 0 in the middle, 1 at the edges: bass in the centre, treble outside.
+        let side = ((i.to_f64() + 0.5) / n - 0.5).abs() * 2.0
+        let pos = 40.0 * std.f64.pow(9000.0 / 40.0, side) / bin_hz
+        let lo = pos.floor().to_u64()
+        let v = std.f64.lerp(lv[lo], lv[lo + 1], pos.fract())
+        let h = if v < 6.0 { 6.0 } else {
+            6.0 + std.f64.pow(v / 255.0, 0.5) * 92.0 * (1.0 - side * 0.35)
+        }
+        s.bars[i] = std.f64.max(h, s.bars[i] - 12.0)
+    }
+}

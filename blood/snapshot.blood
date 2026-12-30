@@ -1,0 +1,35 @@
+/// Renders the card to PNG files, for checking the design without a window:
+/// `blood run player.snapshot.main -- ASSETS OUT_DIR`
+namespace player.snapshot
+
+priv fn shoot(mut c: player.Card, s: player.Scene, path: str) needs { player.Gfx } {
+    let sp = player.Spectrum.new()
+    for i in 0..player.BARS { sp.bars[i] = (6 + (i * 37) % 90).to_f64() }
+    c.set_text(s)
+    c.draw(s, sp)
+    assert c.save_png(path)
+}
+
+pub fn main() -> u8 {
+    provide { player.Gfx, std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 { return 2 }
+        let (assets, out) = (args[0].clone(), args[1].clone())
+        let c = player.Card.new(assets, "regular", 1.0)
+        shoot(mut c, player.Scene { status: "Play or reload" }, "$out/empty.png")
+        let long = player.Scene {
+            title: "Paused Song With A Very Long Title That Scrolls Along", artist: "Other", status: "Paused"
+        }
+        shoot(mut c, long, "$out/long.png")
+        c.set_cover(player.fit_image("$assets/wd.png", 64.0, true))
+        let s = player.Scene {
+            title: "Midnight Drive", artist: "Test Artist • feat. Someone", status: "Playing", playing: true
+        }
+        for name in player.THEMES {
+            c.set_theme(name)
+            shoot(mut c, s, "$out/$name.png")
+        }
+        shoot(mut c, player.Scene { hover: [1.0; 6], ..s }, "$out/hover.png")
+    }
+    0
+}

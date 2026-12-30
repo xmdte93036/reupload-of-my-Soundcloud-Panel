@@ -1,0 +1,121 @@
+/// Files that outlive the app: the theme, the Spotify save target and the GIF library.
+namespace player
+
+pub struct Paths { config: str, cache: str, gifs: str }
+
+/// Uses the same folders as the Electron version, so nobody loses their settings.
+pub fn Paths.find() -> Paths needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"
+    let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "$home/.cache"
+    let docs = if (std.sys.Fs.exists("$home/Documents") ?? false) { "$home/Documents" } else { home.clone() }
+    let p = Paths {
+        config: "$config/SoundCloud Mini Player"
+        cache: "$cache/soundcloud-mini-player"
+        gifs: "$docs/SoundCloud Mini Player"
+    }
+    for dir in ["${p.config}/spotify", p.cache.clone(), p.gifs.clone()] {
+        let _ = try std.sys.Fs.make_dir_all(dir)
+    }
+    p
+}
+
+priv fn read_json(path: str) -> std.json.Value needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? "null"
+    std.json.Value.parse(text) ?? .Null
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    (v.get(key) ?? .Null).as_str() ?? ""
+}
+
+/// Writes beside the file and renames, so a crash never leaves half a file. No fsync: this runs
+/// in the drawing loop.
+priv fn save(path: str, text: str) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        std.sys.write_text("$path.new", text)?
+        std.sys.Fs.rename("$path.new", path)?
+    } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("could not save $path: ${kind.message()}") }
+}
+
+pub fn Paths.theme(p: Paths) -> str needs { std.sys.Fs } {
+    let name = (std.sys.Fs.read_text("${p.config}/theme.txt") ?? "").trim()
+    for known in THEMES { if known == name { return name } }
+    "regular"
+}
+
+pub fn Paths.save_theme(p: Paths, name: str) needs { std.sys.Fs, std.sys.Stdio } {
+    save("${p.config}/theme.txt", "$name\n")
+}
+
+/// Where the thumbs-up button saves Spotify tracks. Empty means Liked Songs.
+@derive(std.Json, Eq)
+pub struct SaveTarget { savePlaylistUri: str = "", savePlaylistName: str = "" }
+
+pub fn SaveTarget.from_json(v: std.json.Value) -> SaveTarget {
+    SaveTarget { savePlaylistUri: playlist_uri(text_at(v, "savePlaylistUri")), savePlaylistName: text_at(v, "savePlaylistName").trim() }
+}
+
+/// Accepts a Spotify URI, a playlist link or a bare id.
+priv fn playlist_uri(raw: str) -> str {
+    let s = raw.trim()
+    let mark = "open.spotify.com/playlist/"
+    let at = s.find(mark) ?? s.len()
+    let id = if at < s.len() { s[at + mark.len()..s.len()].clone() } else { s.clone() }
+    let end: u64 = 0
+    for b in std.bytes.of_str(id) {
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z') { break }
+        end += 1
+    }
+    if at < s.len() || (end == s.len() && end >= 10) { "spotify:playlist:${id[0..end]}" } else { s }
+}
+
+pub fn Paths.save_target(p: Paths) -> SaveTarget needs { std.sys.Fs } {
+    SaveTarget.from_json(read_json("${p.config}/spotify/config.json"))
+}
+
+pub fn Paths.save_save_target(p: Paths, t: SaveTarget) needs { std.sys.Fs, std.sys.Stdio } {
+    save("${p.config}/spotify/config.json", std.json.encode_pretty(t))
+}
+
+pub struct Gifs { on: bool, every_ms: u64, files: Vec<str> }
+
+priv fn is_gif(name: str) -> bool { std.text.ascii_lower_str(name).ends_with(".gif") }
+
+/// The GIF switch, the pace, and the files in the order they play.
+pub fn Paths.gifs(p: Paths) -> Gifs needs { std.sys.Fs } {
+    let v = read_json("${p.gifs}/config.json")
+    let names: Vec<str> = []
+    if (v.get("files") ?? .Null) is .List { items } {
+        for i in 0..items.len() {
+            let name = std.path.file_name(items[i].as_str() ?? "") ?? ""
+            if is_gif(name) && (std.sys.Fs.exists("${p.gifs}/$name") ?? false) { names.push(name) }
+        }
+    }
+    if names.is_empty() {
+        for e in (std.sys.Fs.list(p.gifs) ?? []) { if is_gif(e.name) { names.push(e.name.clone()) } }
+    }
+    names.sort_by_key { n => std.text.ascii_lower_str(n) }
+    let every = (v.get("gifRotateMs") ?? .Null).as_u64() ?? 10_000
+    Gifs {
+        on: (v.get("enabled") ?? .Null).as_bool() ?? true
+        every_ms: if every >= 2000 { every } else { 10_000 }
+        files: ["${p.gifs}/$n" for n in names]
+    }
+}
+
+/// Flips the GIF switch and keeps every other key in the file.
+pub fn with_enabled(v: std.json.Value, on: bool) -> str {
+    let out = "{\n  \"enabled\": $on"
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != "enabled" { out.push(",\n  ${std.json.encode(keys[i])}: ${values[i].encode()}") }
+        }
+    }
+    "$out\n}\n"
+}
+
+pub fn Paths.set_gifs(p: Paths, on: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = "${p.gifs}/config.json"
+    save(path, with_enabled(read_json(path), on))
+}

@@ -1,0 +1,660 @@
+/// Draws the card with Cairo and Pango. Positions are in CSS pixels on the 360 x 105 card.
+namespace player
+
+pub const W: f64 = 360.0
+pub const H: f64 = 105.0
+
+/// Cairo, Pango and image decoding. Handles are raw C pointers; 0 is "none".
+pub extern service Gfx {
+    fn surface(format: i32, w: i32, h: i32) -> u64 = "cairo_image_surface_create"
+    fn surface_scale(s: u64, x: f64, y: f64) = "cairo_surface_set_device_scale"
+    fn surface_free(s: u64) = "cairo_surface_destroy"
+    fn surface_flush(s: u64) = "cairo_surface_flush"
+    fn surface_png(s: u64, path: std.ffi.CStr) -> i32 = "cairo_surface_write_to_png"
+    fn context(s: u64) -> u64 = "cairo_create"
+    fn context_free(cr: u64) = "cairo_destroy"
+    fn save(cr: u64) = "cairo_save"
+    fn restore(cr: u64) = "cairo_restore"
+    fn translate(cr: u64, x: f64, y: f64) = "cairo_translate"
+    fn scale(cr: u64, x: f64, y: f64) = "cairo_scale"
+    fn operator(cr: u64, op: i32) = "cairo_set_operator"
+    fn fill_rule(cr: u64, rule: i32) = "cairo_set_fill_rule"
+    fn source(cr: u64, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba"
+    fn source_surface(cr: u64, s: u64, x: f64, y: f64) = "cairo_set_source_surface"
+    fn source_pattern(cr: u64, p: u64) = "cairo_set_source"
+    fn current_source(cr: u64) -> u64 = "cairo_get_source"
+    fn extend(p: u64, mode: i32) = "cairo_pattern_set_extend"
+    fn filter(p: u64, mode: i32) = "cairo_pattern_set_filter"
+    fn linear(x0: f64, y0: f64, x1: f64, y1: f64) -> u64 = "cairo_pattern_create_linear"
+    fn radial(x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64) -> u64 = "cairo_pattern_create_radial"
+    fn stop(p: u64, at: f64, r: f64, g: f64, b: f64, a: f64) = "cairo_pattern_add_color_stop_rgba"
+    fn pattern_free(p: u64) = "cairo_pattern_destroy"
+    fn new_path(cr: u64) = "cairo_new_path"
+    fn new_sub_path(cr: u64) = "cairo_new_sub_path"
+    fn close_path(cr: u64) = "cairo_close_path"
+    fn arc(cr: u64, x: f64, y: f64, r: f64, from: f64, to: f64) = "cairo_arc"
+    fn rect(cr: u64, x: f64, y: f64, w: f64, h: f64) = "cairo_rectangle"
+    fn move_to(cr: u64, x: f64, y: f64) = "cairo_move_to"
+    fn line_width(cr: u64, w: f64) = "cairo_set_line_width"
+    fn fill(cr: u64) = "cairo_fill"
+    fn stroke(cr: u64) = "cairo_stroke"
+    fn clip(cr: u64) = "cairo_clip"
+    fn paint(cr: u64) = "cairo_paint"
+    fn paint_alpha(cr: u64, a: f64) = "cairo_paint_with_alpha"
+    fn mask(cr: u64, s: u64, x: f64, y: f64) = "cairo_mask_surface"
+    fn push_group(cr: u64) = "cairo_push_group"
+    fn pop_group(cr: u64) = "cairo_pop_group_to_source"
+
+    fn layout(cr: u64) -> u64 = "pango_cairo_create_layout"
+    fn show_layout(cr: u64, l: u64) = "pango_cairo_show_layout"
+    fn font(name: std.ffi.CStr) -> u64 = "pango_font_description_from_string"
+    fn font_px(f: u64, size: f64) = "pango_font_description_set_absolute_size"
+    fn font_free(f: u64) = "pango_font_description_free"
+    fn layout_font(l: u64, f: u64) = "pango_layout_set_font_description"
+    fn layout_context(l: u64) -> u64 = "pango_layout_get_context"
+    fn round_glyphs(context: u64, on: i32) = "pango_context_set_round_glyph_positions"
+    fn font_options() -> u64 = "cairo_font_options_create"
+    fn font_smooth(o: u64, mode: i32) = "cairo_font_options_set_antialias"
+    fn use_options(context: u64, o: u64) = "pango_cairo_context_set_font_options"
+    fn options_free(o: u64) = "cairo_font_options_destroy"
+    fn layout_str(l: u64, @ptr text: [u8], len: i32) = "pango_layout_set_text"
+    fn layout_width(l: u64, w: i32) = "pango_layout_set_width"
+    fn layout_ellipsize(l: u64, mode: i32) = "pango_layout_set_ellipsize"
+    fn layout_single(l: u64, on: i32) = "pango_layout_set_single_paragraph_mode"
+    fn layout_attrs(l: u64, a: u64) = "pango_layout_set_attributes"
+    fn layout_size(l: u64, mut w: i32, mut h: i32) = "pango_layout_get_pixel_size"
+    fn attrs() -> u64 = "pango_attr_list_new"
+    fn attr_add(list: u64, a: u64) = "pango_attr_list_insert"
+    fn attrs_free(list: u64) = "pango_attr_list_unref"
+    fn attr_spacing(units: i32) -> u64 = "pango_attr_letter_spacing_new"
+    fn unref(o: u64) = "g_object_unref"
+
+    fn image(path: std.ffi.CStr, err: u64) -> u64 = "gdk_pixbuf_new_from_file"
+    fn image_w(p: u64) -> i32 = "gdk_pixbuf_get_width"
+    fn image_h(p: u64) -> i32 = "gdk_pixbuf_get_height"
+    fn source_image(cr: u64, p: u64, x: f64, y: f64) = "gdk_cairo_set_source_pixbuf"
+}
+
+
+
+
+/// Like, previous, play, next, theme and close: the box each one takes, as x, y and size.
+priv const BOXES: [(f64, f64, f64); 6] = [
+    (179.0, 68.0, 28.0), (213.0, 68.0, 28.0), (247.0, 68.0, 28.0),
+    (281.0, 68.0, 28.0), (315.0, 68.0, 28.0), (331.0, 5.0, 24.0),
+]
+
+/// Which button is under a point.
+pub fn hit(x: f64, y: f64) -> Option<u64> {
+    for i in 0..6u64 {
+        let (bx, by, size) = BOXES[i]
+        if std.f64.hypot(x - bx - size / 2.0, y - by - size / 2.0) <= size / 2.0 { return .Some(i) }
+    }
+    .None
+}
+
+/// Everything that changes from frame to frame.
+pub struct Scene {
+    title: str = "Press Play or Reload"
+    artist: str = ""
+    status: str = ""
+    playing: bool = false
+    /// Seconds since the title last changed, for scrolling and blinking.
+    time: f64 = 0.0
+    /// Pointer glow per button, 0 to 1.
+    hover: [f64; 6] = [0.0; 6]
+    pressed: Option<u64> = .None
+}
+
+/// How bright the playing dot is: a two second breath in visible steps.
+pub fn Scene.breath(s: Scene) -> f64 {
+    0.75 + 0.25 * (std.f64.cos(s.time * FULL / 2.0) * 12.0).round() / 12.0
+}
+
+/// Drawing resources, rebuilt only when what they show changes.
+pub struct Card {
+    priv scale: f64
+    /// What the window shows.
+    surface: u64
+    priv icons: Vec<u64>
+    /// The buttons with no pointer near them: paused, then playing.
+    priv resting: Vec<u64>
+    priv back: u64
+    priv frost: u64
+    priv theme: Theme
+    priv frame: u64
+    priv cover: u64
+    priv title: Text
+    priv artist: Text
+    priv status: Text
+}
+
+@derive(Copy)
+priv struct Text {
+    layout: u64 = 0
+    w: f64 = 0.0
+    /// The words already drawn, for a line that scrolls.
+    image: u64 = 0
+}
+
+priv const FULL: f64 = 6.283185307179586
+priv const EVEN_ODD: i32 = 1
+priv const ARGB32: i32 = 0
+priv const A8: i32 = 2
+/// The eight neighbours of a pixel: sides, then corners.
+priv const AROUND: [(f64, f64); 8] = [
+    (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0),
+    (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0),
+]
+/// Room around the cover box for the widest shadow.
+priv const FRAME_PAD: f64 = 33.0
+priv const TEXT_X: f64 = 89.0
+priv const TEXT_W: f64 = 254.0
+
+pub fn Card.new(assets: str, theme_name: str, scale: f64) -> Card needs { Gfx } {
+    let icons: Vec<u64> = []
+    for name in [
+        "save", "back-arrow", "play-button", "next-arrow", "theme-button", "close", "unpause",
+    ] {
+        let px = if name == "close" { 20.0 } else if name == "play-button" || name == "unpause" { 16.0 } else { 14.0 }
+        icons.push(fit_image("$assets/ui-icons/$name.png", px, false))
+    }
+    let c = Card {
+        scale, icons, resting: [], theme: theme(theme_name), cover: 0, back: 0, frame: 0
+        surface: scaled(W, H, scale)
+        frost: Gfx.surface(ARGB32, 23, 7)
+        title: Text {}, artist: Text {}, status: Text {}
+    }
+    c.set_theme(theme_name)
+    for playing in [false, true] {
+        let face = scaled(W, H, scale)
+        let cr = Gfx.context(face)
+        c.draw_faces(cr, Scene { playing })
+        Gfx.context_free(cr)
+        c.resting.push(face)
+    }
+    c
+}
+
+priv fn scaled(w: f64, h: f64, k: f64) -> u64 needs { Gfx } {
+    let s = Gfx.surface(ARGB32, (w * k).ceil().to_i32(), (h * k).ceil().to_i32())
+    Gfx.surface_scale(s, k, k)
+    s
+}
+
+pub fn open_image(path: str) -> u64 needs { Gfx } {
+    provide { std.mem.Arena } {
+        try { Gfx.image(std.ffi.CStr.from_str(path)?, 0) } catch { std.Malformed { .. } => 0 }
+    }
+}
+
+/// Loads an image into a square of `px`, drawn at twice the size so it stays sharp when it grows.
+/// `cover` crops to fill, otherwise the image is fitted inside. 0 when it cannot be read.
+pub fn fit_image(path: str, px: f64, cover: bool) -> u64 needs { Gfx } {
+    let image = open_image(path)
+    if image == 0 { return 0 }
+    let s = fit_pixbuf(image, px, cover)
+    Gfx.unref(image)
+    s
+}
+
+pub fn fit_pixbuf(image: u64, px: f64, cover: bool) -> u64 needs { Gfx } {
+    let w = Gfx.image_w(image).to_f64()
+    let h = Gfx.image_h(image).to_f64()
+    let k = if cover { std.f64.max(px / w, px / h) } else { std.f64.min(px / w, px / h) }
+    let s = scaled(px, px, 2.0)
+    let cr = Gfx.context(s)
+    Gfx.translate(cr, (px - w * k) / 2.0, (px - h * k) / 2.0)
+    Gfx.scale(cr, k, k)
+    Gfx.source_image(cr, image, 0.0, 0.0)
+    Gfx.paint(cr)
+    Gfx.context_free(cr)
+    s
+}
+
+pub fn Card.set_theme(mut c: Card, name: str) needs { Gfx } {
+    c.theme = theme(name)
+    if c.back != 0 { Gfx.surface_free(c.back); Gfx.surface_free(c.frame) }
+    c.back = card_back(c.theme, c.scale)
+    c.frame = art_frame(c.theme, c.scale)
+}
+
+/// Shows `image` (from `fit_image`) as the cover, taking ownership. 0 clears it.
+pub fn Card.set_cover(mut c: Card, image: u64) needs { Gfx } {
+    if c.cover != 0 { Gfx.surface_free(c.cover) }
+    c.cover = image
+}
+
+priv fn paint_color(cr: u64, c: Rgba) needs { Gfx } { Gfx.source(cr, c.r, c.g, c.b, c.a) }
+
+priv fn round_rect(cr: u64, x: f64, y: f64, w: f64, h: f64, r: f64) needs { Gfx } {
+    let q = FULL / 4.0
+    Gfx.new_sub_path(cr)
+    Gfx.arc(cr, x + w - r, y + r, r, -q, 0.0)
+    Gfx.arc(cr, x + w - r, y + h - r, r, 0.0, q)
+    Gfx.arc(cr, x + r, y + h - r, r, q, 2.0 * q)
+    Gfx.arc(cr, x + r, y + r, r, 2.0 * q, 3.0 * q)
+    Gfx.close_path(cr)
+}
+
+priv fn add_stop(p: u64, at: f64, c: Rgba) needs { Gfx } { Gfx.stop(p, at, c.r, c.g, c.b, c.a) }
+
+/// The card without any content: gradients, border, rim and gloss.
+priv fn card_back(t: Theme, k: f64) -> u64 needs { Gfx } {
+    let (pw, ph) = (W - 2.0, H - 2.0)
+    // CSS sizes the gradient to the area inside the border and repeats it under the border.
+    let tile = scaled(pw, ph, k)
+    let cr = Gfx.context(tile)
+    let a = t.angle * FULL / 360.0
+    let half = ((pw * std.f64.sin(a)).abs() + (ph * std.f64.cos(a)).abs()) / 2.0
+    let (dx, dy) = (std.f64.sin(a) * half, -std.f64.cos(a) * half)
+    let p = Gfx.linear(pw / 2.0 - dx, ph / 2.0 - dy, pw / 2.0 + dx, ph / 2.0 + dy)
+    for s in t.card { add_stop(p, s.at, s.color) }
+    Gfx.source_pattern(cr, p)
+    Gfx.paint(cr)
+    Gfx.pattern_free(p)
+    if t.glow is .Some(g) {
+        Gfx.translate(cr, g.cx * pw, g.cy * ph)
+        Gfx.scale(cr, g.rx * pw, g.ry * ph)
+        let r = Gfx.radial(0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        add_stop(r, 0.0, g.color)
+        add_stop(r, g.end, Rgba { a: 0.0, ..g.color })
+        Gfx.source_pattern(cr, r)
+        Gfx.paint(cr)
+        Gfx.pattern_free(r)
+    }
+    Gfx.context_free(cr)
+
+    let out = scaled(W, H, k)
+    let o = Gfx.context(out)
+    Gfx.fill_rule(o, EVEN_ODD)
+    // The coloured rim under the card only shows outside its rounded corners.
+    Gfx.save(o)
+    Gfx.rect(o, 0.0, 0.0, W, H)
+    round_rect(o, 0.0, 0.0, W, H, 22.0)
+    Gfx.clip(o)
+    round_rect(o, 0.0, 2.0, W, H, 22.0)
+    paint_color(o, t.rim)
+    Gfx.fill(o)
+    Gfx.restore(o)
+    Gfx.source_surface(o, tile, 1.0, 1.0)
+    Gfx.extend(Gfx.current_source(o), 1)
+    round_rect(o, 0.0, 0.0, W, H, 22.0)
+    Gfx.fill(o)
+    Gfx.save(o)
+    round_rect(o, 1.0, 1.0, pw, ph, 21.0)
+    Gfx.clip(o)
+    Gfx.rect(o, 0.0, 0.0, W, H + 2.0)
+    round_rect(o, 1.0, 2.0, pw, ph, 21.0)
+    paint_color(o, t.gloss)
+    Gfx.fill(o)
+    Gfx.restore(o)
+    round_rect(o, 0.0, 0.0, W, H, 22.0)
+    round_rect(o, 1.0, 1.0, pw, ph, 21.0)
+    paint_color(o, t.border)
+    Gfx.fill(o)
+    Gfx.context_free(o)
+    Gfx.surface_free(tile)
+    out
+}
+
+/// An alpha mask of a `size` square blurred like a CSS box-shadow, padded by `blur` on each side.
+priv fn soft_square(size: f64, blur: f64) -> u64 needs { Gfx } {
+    let n = (size + 2.0 * blur).ceil().to_u64()
+    let s = Gfx.surface(A8, n.to_i32(), n.to_i32())
+    let cr = Gfx.context(s)
+    let k = 1.0 / (blur / 2.0 * std.f64.sqrt(2.0))
+    let edge: Vec<f64> = []
+    for i in 0..n {
+        let d = i.to_f64() + 0.5 - blur
+        edge.push((std.f64.erf(d * k) - std.f64.erf((d - size) * k)) / 2.0)
+    }
+    for y in 0..n {
+        for x in 0..n {
+            Gfx.source(cr, 0.0, 0.0, 0.0, edge[x] * edge[y])
+            Gfx.rect(cr, x.to_f64(), y.to_f64(), 1.0, 1.0)
+            Gfx.fill(cr)
+        }
+    }
+    Gfx.context_free(cr)
+    s
+}
+
+priv fn Text.set(mut t: Text, cr: u64, text: str, font: std.ffi.CStr, px: f64, spacing: f64, max_w: f64) needs { Gfx } {
+    if t.layout != 0 { Gfx.unref(t.layout) }
+    t.layout = Gfx.layout(cr)
+    let context = Gfx.layout_context(t.layout)
+    Gfx.round_glyphs(context, 0)
+    // Grey smoothing: coloured subpixels would show on a see-through card.
+    let smooth = Gfx.font_options()
+    Gfx.font_smooth(smooth, 2)
+    Gfx.use_options(context, smooth)
+    Gfx.options_free(smooth)
+    let f = Gfx.font(font)
+    Gfx.font_px(f, px * 1024.0)
+    Gfx.layout_font(t.layout, f)
+    Gfx.font_free(f)
+    Gfx.layout_single(t.layout, 1)
+    Gfx.layout_str(t.layout, std.bytes.of_str(text), text.len().to_i32())
+    if spacing > 0.0 {
+        let list = Gfx.attrs()
+        Gfx.attr_add(list, Gfx.attr_spacing((spacing * 1024.0).to_i32()))
+        Gfx.layout_attrs(t.layout, list)
+        Gfx.attrs_free(list)
+    }
+    if max_w > 0.0 {
+        Gfx.layout_width(t.layout, (max_w * 1024.0).to_i32())
+        Gfx.layout_ellipsize(t.layout, 3)
+    }
+    let w: i32 = 0
+    let h: i32 = 0
+    Gfx.layout_size(t.layout, mut w, mut h)
+    t.w = w.to_f64()
+}
+
+/// Lays out the words. Call when any of them change.
+pub fn Card.set_text(mut c: Card, s: Scene) needs { Gfx } {
+    let cr = Gfx.context(c.surface)
+    c.title.set(cr, s.title, c"Arial Bold", 17.0, 0.255, 0.0)
+    c.artist.set(cr, s.artist, c"Arial", 12.0, 0.0, 0.0)
+    c.status.set(cr, s.status, c"Arial", 11.0, 0.0, 124.0)
+    c.title.bake(c.theme.text, false, c.scale)
+    c.artist.bake(c.theme.text, true, c.scale)
+    Gfx.context_free(cr)
+}
+
+/// Whether a line is too long and scrolls.
+pub fn Card.scrolls(c: Card) -> bool { c.title.w > TEXT_W + 3.0 || c.artist.w > TEXT_W + 3.0 }
+
+/// Seconds for one pass of a scrolling line, by length: short text would race otherwise.
+priv fn lap(text: str, longest: f64) -> f64 {
+    let n = std.text.char_count(text)
+    if n <= 4 { 4.75 } else if n <= 8 { 5.75 } else if n <= 14 { 7.0 } else if n <= 24 { 8.75 } else { longest }
+}
+
+priv fn draw_words(cr: u64, t: Text, x: f64, y: f64, alpha: f64, outlined: bool) needs { Gfx } {
+    if outlined {
+        paint_color(cr, black(0.9))
+        for i in 4..8u64 {
+            let (dx, dy) = AROUND[i]
+            Gfx.move_to(cr, x + dx, y + dy)
+            Gfx.show_layout(cr, t.layout)
+        }
+    }
+    paint_color(cr, white(alpha))
+    Gfx.move_to(cr, x, y)
+    Gfx.show_layout(cr, t.layout)
+}
+
+/// Draws a line that is too long once, so that scrolling it only moves pixels.
+priv fn Text.bake(mut t: Text, alpha: f64, outlined: bool, k: f64) needs { Gfx } {
+    if t.image != 0 { Gfx.surface_free(t.image) }
+    t.image = 0
+    if t.w <= TEXT_W + 3.0 { return }
+    // Cairo images stop at 32767 pixels; a title that long is cut.
+    t.image = scaled(std.f64.min(t.w + 2.0, 8000.0), 26.0, k)
+    let cr = Gfx.context(t.image)
+    draw_words(cr, t, 1.0, 1.0, alpha, outlined)
+    Gfx.context_free(cr)
+}
+
+/// One line that scrolls forever when it does not fit.
+priv fn draw_line(cr: u64, t: Text, y: f64, alpha: f64, outlined: bool, gap: f64, time: f64, lap_s: f64) needs { Gfx } {
+    if t.image == 0 {
+        draw_words(cr, t, TEXT_X, y, alpha, outlined)
+        return
+    }
+    let step = t.w + gap
+    let x = TEXT_X - (time / lap_s).fract() * step
+    while x < TEXT_X + TEXT_W {
+        Gfx.source_surface(cr, t.image, x - 1.0, y - 1.0)
+        Gfx.paint(cr)
+        x += step
+    }
+}
+
+pub fn Card.draw(mut c: Card, s: Scene, sp: Spectrum) needs { Gfx } {
+    let cr = Gfx.context(c.surface)
+    Gfx.operator(cr, 1)
+    Gfx.source_surface(cr, c.back, 0.0, 0.0)
+    Gfx.paint(cr)
+    Gfx.operator(cr, 2)
+    Gfx.save(cr)
+    // A plain rectangle: a rounded clip makes every later step several times slower.
+    Gfx.rect(cr, 1.0, 1.0, W - 2.0, H - 2.0)
+    Gfx.clip(cr)
+    c.draw_bars(cr, sp)
+    c.draw_art(cr, sp.art)
+    c.draw_text(cr, s)
+    c.draw_buttons(cr, s)
+    Gfx.restore(cr)
+    Gfx.context_free(cr)
+    Gfx.surface_flush(c.surface)
+}
+
+priv fn Card.draw_bars(c: Card, cr: u64, sp: Spectrum) needs { Gfx } {
+    let cell = (W - 2.0 - 39.0) / 40.0
+    let floor = H - 1.0
+    for i in 0..BARS {
+        let h = sp.bars[i] / 100.0 * (H - 2.0)
+        let x = (1.0 + i.to_f64() * (cell + 1.0) + (cell - 2.0) / 2.0).round()
+        // The outer bars stand on the card's rounded corners.
+        let into = std.f64.max(0.0, 21.0 - std.f64.min(x, W - 2.0 - x))
+        let lift = 21.0 - std.f64.sqrt(441.0 - into * into)
+        if h <= lift { continue }
+        let p = Gfx.linear(0.0, floor, 0.0, floor - h)
+        add_stop(p, 0.0, c.theme.bar[0])
+        add_stop(p, 0.5, c.theme.bar[1])
+        add_stop(p, 1.0, c.theme.bar[2])
+        Gfx.source_pattern(cr, p)
+        // At two pixels wide a rounded tip looks the same and costs far more.
+        Gfx.rect(cr, x, floor - h, 2.0, h - lift)
+        Gfx.fill(cr)
+        Gfx.pattern_free(p)
+    }
+}
+
+/// The empty cover box with its shadow, ring and highlight.
+priv fn art_frame(t: Theme, k: f64) -> u64 needs { Gfx } {
+    let side = 64.0 + 2.0 * FRAME_PAD
+    let out = scaled(side, side, k)
+    let shadow = soft_square(64.0, t.shadow_blur)
+    let cr = Gfx.context(out)
+    Gfx.translate(cr, FRAME_PAD, FRAME_PAD)
+    Gfx.fill_rule(cr, EVEN_ODD)
+    Gfx.save(cr)
+    Gfx.rect(cr, -FRAME_PAD, -FRAME_PAD, side, side)
+    round_rect(cr, 0.0, 0.0, 64.0, 64.0, 12.0)
+    Gfx.clip(cr)
+    paint_color(cr, t.shadow)
+    Gfx.mask(cr, shadow, -t.shadow_blur, t.shadow_y - t.shadow_blur)
+    round_rect(cr, -1.0, -1.0, 66.0, 66.0, 13.0)
+    paint_color(cr, t.ring)
+    Gfx.fill(cr)
+    Gfx.restore(cr)
+    round_rect(cr, 0.0, 0.0, 64.0, 64.0, 12.0)
+    Gfx.clip(cr)
+    paint_color(cr, white(0.08))
+    Gfx.paint(cr)
+    Gfx.rect(cr, 0.0, 0.0, 64.0, 66.0)
+    round_rect(cr, 0.0, 1.0, 64.0, 64.0, 12.0)
+    paint_color(cr, t.art_gloss)
+    Gfx.fill(cr)
+    Gfx.context_free(cr)
+    Gfx.surface_free(shadow)
+    out
+}
+
+priv fn Card.draw_art(c: Card, cr: u64, grow: f64) needs { Gfx } {
+    Gfx.save(cr)
+    // Grows from its bottom left corner so a beat never covers the title.
+    Gfx.translate(cr, 17.0, 86.0)
+    Gfx.scale(cr, grow, grow)
+    Gfx.translate(cr, 0.0, -64.0)
+    // Keep the shadow inside the card's rounded corners when the cover grows.
+    round_rect(cr, -16.0 / grow, 64.0 - 85.0 / grow, 358.0 / grow, 103.0 / grow, 21.0 / grow)
+    Gfx.clip(cr)
+    Gfx.source_surface(cr, c.frame, -FRAME_PAD, -FRAME_PAD)
+    Gfx.paint(cr)
+    if c.cover != 0 {
+        // The picture's corners are rounder than the box behind it.
+        round_rect(cr, 0.0, 0.0, 64.0, 64.0, 14.0)
+        Gfx.source_surface(cr, c.cover, 0.0, 0.0)
+        Gfx.fill(cr)
+    }
+    Gfx.restore(cr)
+}
+
+priv fn Card.draw_text(c: Card, cr: u64, s: Scene) needs { Gfx } {
+    Gfx.save(cr)
+    Gfx.rect(cr, TEXT_X, 0.0, TEXT_W, H)
+    Gfx.clip(cr)
+    let a = c.theme.text
+    draw_line(cr, c.title, 25.0, a, false, 60.0, s.time, lap(s.title, 10.0))
+    Gfx.rect(cr, TEXT_X, 48.0, TEXT_W, 36.0)
+    Gfx.clip(cr)
+    Gfx.push_group(cr)
+    draw_line(cr, c.artist, 49.0, a, true, 42.0, s.time, lap(s.artist, 9.0))
+    Gfx.pop_group(cr)
+    Gfx.paint_alpha(cr, 0.72)
+    Gfx.push_group(cr)
+    draw_words(cr, c.status, 99.0, 66.0, a, true)
+    // Green and breathing while playing, still and amber otherwise.
+    let dim = if s.playing { s.breath() } else { 1.0 }
+    paint_color(cr, if s.playing { rgba(74, 222, 128, dim) } else { rgba(251, 191, 36, 1.0) })
+    Gfx.arc(cr, 92.0, 72.0, 3.0, 0.0, FULL)
+    Gfx.fill(cr)
+    Gfx.pop_group(cr)
+    Gfx.paint_alpha(cr, 0.6)
+    Gfx.restore(cr)
+}
+
+priv fn Card.draw_buttons(c: Card, cr: u64, s: Scene) needs { Gfx } {
+    // Frosted glass: a tiny copy of what is behind, stretched back up, blurs it.
+    let k = 1.0 / 16.0
+    let f = Gfx.context(c.frost)
+    Gfx.operator(f, 1)
+    Gfx.scale(f, k, k)
+    Gfx.rect(f, 160.0, 48.0, 200.0, 64.0)
+    Gfx.clip(f)
+    Gfx.source_surface(f, c.surface, 0.0, 0.0)
+    Gfx.filter(Gfx.current_source(f), 1)
+    Gfx.paint(f)
+    Gfx.context_free(f)
+    Gfx.save(cr)
+    for i in 0..5u64 {
+        let (x, y, size) = BOXES[i]
+        Gfx.new_sub_path(cr)
+        Gfx.arc(cr, x + size / 2.0, y + size / 2.0 - s.hover[i], 14.0, 0.0, FULL)
+    }
+    Gfx.clip(cr)
+    Gfx.scale(cr, 16.0, 16.0)
+    Gfx.source_surface(cr, c.frost, 0.0, 0.0)
+    Gfx.filter(Gfx.current_source(cr), 3)
+    Gfx.paint(cr)
+    Gfx.restore(cr)
+    let still = s.pressed.is_none()
+    for h in s.hover { if h > 0.0 { still = false } }
+    if still {
+        Gfx.source_surface(cr, c.resting[if s.playing { 1 } else { 0 }], 0.0, 0.0)
+        Gfx.paint(cr)
+    } else { c.draw_faces(cr, s) }
+}
+
+/// The buttons themselves, over the frosted glass.
+priv fn Card.draw_faces(c: Card, cr: u64, s: Scene) needs { Gfx } {
+    for i in 0..5u64 {
+        let (x, y, size) = BOXES[i]
+        let h = s.hover[i]
+        let play = i == 2
+        let down = s.pressed is .Some(p) && p == i
+        let grow = if down { 0.95 } else if play { 1.0 + 0.05 * h } else { 1.0 }
+        Gfx.save(cr)
+        Gfx.translate(cr, x + size / 2.0, y + size / 2.0 - h)
+        Gfx.scale(cr, grow, grow)
+        if h > 0.0 {
+            let (drop, spread, dark): (f64, f64, f64) = if play { (6.0, 22.0, 0.4) } else { (4.0, 20.0, 0.3) }
+            let p = Gfx.radial(0.0, drop, 8.0, 0.0, drop, spread)
+            add_stop(p, 0.0, black(dark * h))
+            add_stop(p, 1.0, black(0.0))
+            Gfx.source_pattern(cr, p)
+            Gfx.arc(cr, 0.0, drop, spread, 0.0, FULL)
+            Gfx.fill(cr)
+            Gfx.pattern_free(p)
+        }
+        let (bg, edge): (f64, f64) = if play { (0.26, 0.42) } else { (0.14, 0.26) }
+        paint_color(cr, white(std.f64.lerp(bg, if play { 0.34 } else { 0.2 }, h)))
+        Gfx.arc(cr, 0.0, 0.0, 14.0, 0.0, FULL)
+        Gfx.fill(cr)
+        if h > 0.0 {
+            Gfx.arc(cr, 0.0, 0.0, 13.0 * h, 0.0, FULL)
+            paint_color(cr, white(0.16))
+            Gfx.fill(cr)
+        }
+        Gfx.arc(cr, 0.0, 0.0, 13.5, 0.0, FULL)
+        Gfx.line_width(cr, 1.0)
+        paint_color(cr, white(std.f64.lerp(edge, 0.5, h)))
+        Gfx.stroke(cr)
+        let icon = if play && s.playing { c.icons[6] } else { c.icons[i] }
+        let half = if play { 8.0 } else { 7.0 }
+        if icon != 0 {
+            Gfx.source_surface(cr, icon, -half, -half)
+            Gfx.paint(cr)
+        }
+        Gfx.restore(cr)
+    }
+    let h = s.hover[5]
+    let x = c.icons[5]
+    if x == 0 { return }
+    Gfx.rect(cr, 330.0, 4.0, 26.0, 26.0)
+    Gfx.clip(cr)
+    Gfx.push_group(cr)
+    if h > 0.0 {
+        Gfx.arc(cr, 343.0, 17.0, 12.0, 0.0, FULL)
+        paint_color(cr, white(0.22 * h))
+        Gfx.fill(cr)
+    }
+    // The icon file is black; stamp it white over a soft dark halo.
+    paint_color(cr, black(0.2))
+    for (dx, dy) in AROUND {
+        Gfx.mask(cr, x, 333.0 + dx, 7.0 + dy)
+    }
+    paint_color(cr, white(1.0))
+    Gfx.mask(cr, x, 333.0, 7.0)
+    Gfx.pop_group(cr)
+    Gfx.paint_alpha(cr, 0.85 + 0.15 * h)
+}
+
+/// Writes what is on the card to a PNG.
+pub fn Card.save_png(c: Card, path: str) -> bool needs { Gfx } {
+    provide { std.mem.Arena } {
+        try { Gfx.surface_png(c.surface, std.ffi.CStr.from_str(path)?) == 0 } catch { std.Malformed { .. } => false }
+    }
+}
+
+/// GIF decoding.
+pub extern service Anim {
+    fn open(path: std.ffi.CStr, err: u64) -> u64 = "gdk_pixbuf_animation_new_from_file"
+    fn frames(animation: u64, start: u64) -> u64 = "gdk_pixbuf_animation_get_iter"
+    fn advance(frames: u64, now: u64) -> i32 = "gdk_pixbuf_animation_iter_advance"
+    fn picture(frames: u64) -> u64 = "gdk_pixbuf_animation_iter_get_pixbuf"
+}
+
+pub fn open_animation(path: str) -> u64 needs { Anim } {
+    provide { std.mem.Arena } {
+        try { Anim.open(std.ffi.CStr.from_str(path)?, 0) } catch { std.Malformed { .. } => 0 }
+    }
+}
+
+/// A GIF frame as the card shows it: brightened by a faint copy of itself screened on top.
+pub fn gif_picture(image: u64) -> u64 needs { Gfx } {
+    let base = fit_pixbuf(image, 64.0, true)
+    let glow = fit_pixbuf(image, 64.0, true)
+    let cr = Gfx.context(base)
+    Gfx.operator(cr, 15)
+    Gfx.source_surface(cr, glow, 0.0, 0.0)
+    Gfx.paint_alpha(cr, 0.26)
+    Gfx.context_free(cr)
+    Gfx.surface_free(glow)
+    base
+}

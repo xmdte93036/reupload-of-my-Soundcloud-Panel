@@ -1,0 +1,162 @@
+/// The local WebSocket server the browser extension and Spicetify talk to. Never blocks.
+namespace player
+
+priv struct Client {
+    id: u64
+    fd: i32
+    rx: std.bytes.Bytes
+    message: Vec<u8>
+    open: bool = false
+    trusted: bool = false
+    dead: bool = false
+}
+
+/// `trusted` is false for a page whose origin the browser hid.
+pub struct Message { from: u64, text: str, trusted: bool }
+
+pub struct Bridge {
+    /// -1 when the port could not be opened.
+    priv listener: i32
+    priv clients: Vec<Client>
+    priv next_id: u64 = 1
+}
+
+priv const MAX_CLIENTS: u64 = 32
+priv const CHUNK: u64 = 65_536
+
+pub fn Bridge.open(port: u16) -> Bridge needs { std.os.Libc } {
+    let listener = try {
+        let raw = std.os.into_raw(std.os.tcp_listen(0x7f000001, port, 16)?)
+        std.os.fcntl_nonblocking(raw, true)?
+        raw
+    } catch { std.os.Errno { .. } => -1 }
+    Bridge { listener, clients: [] }
+}
+
+pub fn Bridge.is_open(b: Bridge) -> bool { b.listener >= 0 }
+
+/// Whether client `id` is still connected.
+pub fn Bridge.has(b: Bridge, id: u64) -> bool {
+    for c in b.clients { if c.id == id && c.open { return true } }
+    false
+}
+
+/// Whether client `id` may know where songs are saved.
+pub fn Bridge.trusts(b: Bridge, id: u64) -> bool {
+    for c in b.clients { if c.id == id { return c.trusted } }
+    false
+}
+
+pub fn Bridge.connected(b: Bridge) -> bool {
+    for c in b.clients { if c.open { return true } }
+    false
+}
+
+/// Accepts, reads and answers whatever is waiting, and returns the text messages that arrived.
+pub fn Bridge.poll(mut b: Bridge) -> Vec<Message> needs { std.os.Libc } {
+    let out: Vec<Message> = []
+    if b.listener < 0 { return out }
+    while b.clients.len() < MAX_CLIENTS {
+        let raw = accept_one(b.listener)
+        if raw < 0 { break }
+        b.clients.push(Client { id: b.next_id, fd: raw, rx: std.bytes.Bytes.new(), message: [] })
+        b.next_id += 1
+    }
+    for c in mut b.clients {
+        c.receive()
+        c.process(mut out)
+    }
+    let i: u64 = 0
+    while i < b.clients.len() {
+        if b.clients[i].dead {
+            close_raw(b.clients[i].fd)
+            let _ = try b.clients.remove(i)
+        } else { i += 1 }
+    }
+    out
+}
+
+/// Sends `text` to client `id`, or to everyone when `id` is not connected.
+pub fn Bridge.send(mut b: Bridge, id: u64, text: str) needs { std.os.Libc } {
+    let one = b.has(id)
+    let out = std.bytes.Bytes.new()
+    write_frame(mut out, 1, std.bytes.of_str(text))
+    for c in mut b.clients {
+        if c.open && (!one || c.id == id) { c.write(out.view_of()) }
+    }
+}
+
+priv fn accept_one(listener: i32) -> i32 needs { std.os.Libc } {
+    let fd = std.os.from_raw(listener)
+    let raw = try { std.os.into_raw(std.os.accept_nonblocking(fd)?) } catch { std.os.Errno { .. } => -1 }
+    let _ = std.os.into_raw(move fd)
+    raw
+}
+
+priv fn close_raw(raw: i32) needs { std.os.Libc } {
+    let _ = try std.os.close(std.os.from_raw(raw))
+}
+
+priv fn Client.receive(mut c: Client) needs { std.os.Libc } {
+    let fd = std.os.from_raw(c.fd)
+    let buf: Vec<u8> = Vec.filled(CHUNK, 0)
+    while !c.dead && c.rx.len() <= MAX_MESSAGE + CHUNK {
+        let n = try { std.os.recv(fd, mut buf.view_of_mut())? } catch {
+            std.os.Errno { code } => { if code != std.os.EAGAIN { c.dead = true }; break }
+        }
+        if n == 0 { c.dead = true }
+        c.rx.push_bytes(buf[0..n])
+    }
+    let _ = std.os.into_raw(move fd)
+}
+
+/// shortcut: messages are tiny, so a client whose socket buffer is full is dropped (it
+/// reconnects); queue the rest if big messages are ever sent.
+priv fn Client.write(mut c: Client, bytes: [u8]) needs { std.os.Libc } {
+    let fd = std.os.from_raw(c.fd)
+    let n = try { std.os.send(fd, bytes)? } catch { std.os.Errno { .. } => 0 }
+    if n != bytes.len() { c.dead = true }
+    let _ = std.os.into_raw(move fd)
+}
+
+priv fn Client.process(mut c: Client, mut out: Vec<Message>) needs { std.os.Libc } {
+    if !c.open {
+        match handshake(c.rx.view_of()) {
+            .Incomplete => return
+            .Refused => { c.dead = true; return }
+            .Accepted { reply, used, trusted } => {
+                c.rx.consume(used)
+                c.write(std.bytes.of_str(reply))
+                c.open = true
+                c.trusted = trusted
+            }
+        }
+    }
+    loop {
+        match read_frame(c.rx.view_of()) {
+            .Incomplete => return
+            .Bad => { c.dead = true; return }
+            .Whole { fin, op, payload, used } => {
+                c.rx.consume(used)
+                let reply = std.bytes.Bytes.new()
+                if op == 8 {
+                    write_frame(mut reply, 8, payload)
+                    c.write(reply.view_of())
+                    c.dead = true
+                    return
+                } else if op == 9 {
+                    write_frame(mut reply, 10, payload)
+                    c.write(reply.view_of())
+                } else if op <= 2 {
+                    if op != 0 { c.message.clear() }
+                    if c.message.len() + payload.len() > MAX_MESSAGE { c.dead = true; return }
+                    c.message.append_copy(payload)
+                    if fin {
+                        if (try std.text.from_utf8_slice(c.message)) is .Ok(text) { out.push(Message { from: c.id, text, trusted: c.trusted }) }
+                        c.message.clear()
+                    }
+                }
+            }
+        }
+    }
+}

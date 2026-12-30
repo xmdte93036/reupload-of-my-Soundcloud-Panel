@@ -43,23 +43,15 @@ function New-CleanDir([string]$path) {
   New-Item -ItemType Directory -Force -Path $path | Out-Null
 }
 
-function Copy-ExtensionFiles([string]$targetDir) {
-  Copy-Item -Recurse -Force (Join-Path $ext "icons") $targetDir
-  Copy-Item -Force (Join-Path $ext "content.js") $targetDir
-  Copy-Item -Force (Join-Path $ext "content-spotify.js") $targetDir
-  Copy-Item -Force (Join-Path $ext "themes.css") $targetDir
-  Copy-Item -Force (Join-Path $ext "mini-player.html") $targetDir
-  Copy-Item -Force (Join-Path $ext "mini-player.js") $targetDir
+function Copy-ExtensionFiles([string]$targetDir, [string]$manifest) {
+  Copy-Item -Recurse -Force (Join-Path $ext "*") $targetDir -Exclude "manifest*.json"
+  Copy-Item -Force (Join-Path $ext $manifest) (Join-Path $targetDir "manifest.json")
 }
 
 Write-Host "Building Chrome/Edge (MV3)…"
 $chromeDir = Join-Path $dist "extension-chrome"
 New-CleanDir $chromeDir
-Copy-ExtensionFiles $chromeDir
-Copy-Item -Force (Join-Path $ext "manifest.json") (Join-Path $chromeDir "manifest.json")
-Copy-Item -Force (Join-Path $ext "background.js") (Join-Path $chromeDir "background.js")
-Copy-Item -Force (Join-Path $ext "popup.html") (Join-Path $chromeDir "popup.html")
-Copy-Item -Force (Join-Path $ext "popup.js") (Join-Path $chromeDir "popup.js")
+Copy-ExtensionFiles $chromeDir "manifest.json"
 
 $chromeZip = Join-Path $dist "soundcloud-mini-player-chrome.zip"
 if (Test-Path $chromeZip) { Remove-Item -Force $chromeZip }
@@ -68,13 +60,9 @@ Compress-Archive -Path (Join-Path $chromeDir "*") -DestinationPath $chromeZip
 Write-Host "Building Firefox (MV2)…"
 $ffDir = Join-Path $dist "extension-firefox"
 New-CleanDir $ffDir
-Copy-ExtensionFiles $ffDir
-Copy-Item -Force (Join-Path $ext "manifest-firefox.json") (Join-Path $ffDir "manifest.json")
-Copy-Item -Force (Join-Path $ext "background-firefox.js") (Join-Path $ffDir "background-firefox.js")
-Copy-Item -Force (Join-Path $ext "popup-firefox.html") (Join-Path $ffDir "popup-firefox.html")
-Copy-Item -Force (Join-Path $ext "popup-firefox.js") (Join-Path $ffDir "popup-firefox.js")
+Copy-ExtensionFiles $ffDir "manifest-firefox.json"
 
-$ffXpi = Join-Path $dist "soundcloud-mini-player-firefox-v3.3.xpi"
+$ffXpi = Join-Path $dist "soundcloud-mini-player-firefox.xpi"
 if (Test-Path $ffXpi) { Remove-Item -Force $ffXpi }
 
 # .xpi is a zip archive with manifest.json at root.

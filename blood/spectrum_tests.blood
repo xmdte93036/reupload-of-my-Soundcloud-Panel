@@ -1,0 +1,30 @@
+namespace player
+
+priv fn tone(hz: f64, amp: f64) -> Vec<f32> {
+    [(amp * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / RATE)).to_f32() for i in 0..FFT_N]
+}
+
+test "silence settles at the floor and the cover rests" {
+    let s = Spectrum.new()
+    for _ in 0..4u64 { s.update(tone(100.0, 0.0)) }
+    assert s.art == 1.0
+    for b in s.bars { assert b == 6.0 }
+}
+
+test "bass lifts the centre bars and the cover, treble lifts the edges" {
+    let s = Spectrum.new()
+    s.update(tone(94.0, 0.5))
+    assert s.art > 1.15 && s.art <= 1.22
+    assert s.bars[20] > 70.0 && s.bars[20] > s.bars[0] + 30.0
+    let t = Spectrum.new()
+    t.update(tone(8000.0, 0.5))
+    assert t.bars[0] > t.bars[20] + 20.0
+    assert t.art < 1.05
+}
+
+test "a full-scale tone reads like AnalyserNode: peak bin at the top of the range" {
+    let s = Spectrum.new()
+    let lv = s.levels(tone(RATE / 1024.0 * 100.0, 1.0))
+    assert lv[100] == 255.0
+    assert lv[300] < 60.0
+}
