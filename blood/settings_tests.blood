@@ -14,3 +14,16 @@ test "playlist links and ids become URIs" {
     assert playlist_uri(" spotify:playlist:abc ") == "spotify:playlist:abc"
     assert playlist_uri("") == ""
 }
+
+test "window settings survive a save, and bad ones fall back" {
+    let p = Prefs { mini: true, placed: true, x: -5, y: 40, keys: [k for k in DEFAULT_KEYS] }
+    p.keys[1] = Shortcut { sym: 0x70, mods: 4 | 8 }
+    let q = Prefs.from_json(std.json.Value.parse(std.json.encode(p))?)
+    assert q.mini && q.placed && q.x == -5 && q.y == 40
+    assert q.keys == p.keys
+    let empty = Prefs.from_json(.Null)
+    assert !empty.mini && !empty.placed && empty.keys[0] == DEFAULT_KEYS[0]
+    // A letter alone would be lost to every other program.
+    let bad = Prefs.from_json(std.json.Value.parse("{\"placed\": true, \"x\": 1, \"keys\": [{\"sym\": 97, \"mods\": 1}, 3]}")?)
+    assert !bad.placed && bad.keys[0] == DEFAULT_KEYS[0] && bad.keys[1] == DEFAULT_KEYS[1]
+}

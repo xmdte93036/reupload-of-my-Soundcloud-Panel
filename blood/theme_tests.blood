@@ -1,0 +1,29 @@
+namespace player
+
+/// `n` pixels of one colour, as Cairo stores them.
+priv fn pixels(r: u8, g: u8, b: u8, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..n { out.push(b); out.push(g); out.push(r); out.push(255) }
+    out
+}
+
+test "the strongest hue of a cover wins, at full brightness" {
+    // Mostly dull brown, with some strong blue.
+    let px = pixels(70, 60, 50, 80)
+    px.append_copy(pixels(10, 30, 200, 20))
+    let c = lead_color(px)
+    assert c.b == 1.0 && c.r < 0.1 && c.g < 0.2
+    // Both sides of pure red are the same red.
+    let red = pixels(200, 10, 0, 10)
+    red.append_copy(pixels(200, 0, 10, 10))
+    red.append_copy(pixels(0, 150, 0, 14))
+    assert lead_color(red).r == 1.0
+}
+
+test "covers without colour give a neutral theme" {
+    for v in [0u8, 128, 255] {
+        let c = lead_color(pixels(v, v, v, 50))
+        assert c.r > 0.7 && c.g > 0.7 && c.b > 0.7
+    }
+    assert lead_color([]).r > 0.7
+}

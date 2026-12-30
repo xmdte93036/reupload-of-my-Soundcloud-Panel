@@ -23,6 +23,11 @@ pub extern service Gtk {
     fn skip_pager(w: u64, on: i32) = "gtk_window_set_skip_pager_hint"
     fn type_hint(w: u64, hint: i32) = "gtk_window_set_type_hint"
     fn position(w: u64, how: i32) = "gtk_window_set_position"
+    fn move_to(w: u64, x: i32, y: i32) = "gtk_window_move"
+    fn where_is(w: u64, mut x: i32, mut y: i32) = "gtk_window_get_position"
+    fn gdk_display() -> u64 = "gdk_display_get_default"
+    fn monitor_at(display: u64, x: i32, y: i32) -> u64 = "gdk_display_get_monitor_at_point"
+    fn monitor_area(monitor: u64, mut area: Area) = "gdk_monitor_get_geometry"
     fn sticky(w: u64) = "gtk_window_stick"
     fn icon(w: u64, image: u64) = "gtk_window_set_icon"
     fn present(w: u64) = "gtk_window_present"
@@ -49,6 +54,8 @@ pub extern service Gtk {
     fn item(label: std.ffi.CStr) -> u64 = "gtk_menu_item_new_with_label"
     fn check(label: std.ffi.CStr) -> u64 = "gtk_check_menu_item_new_with_label"
     fn set_checked(i: u64, on: i32) = "gtk_check_menu_item_set_active"
+    fn relabel(i: u64, label: std.ffi.CStr) = "gtk_menu_item_set_label"
+    fn submenu(i: u64, menu: u64) = "gtk_menu_item_set_submenu"
     fn separator() -> u64 = "gtk_separator_menu_item_new"
     fn append(menu: u64, item: u64) = "gtk_menu_shell_append"
     fn popup(menu: u64, shell: u64, item: u64, at: std.ffi.CFn<u64>, data: u64, button: u32, time: u32) = "gtk_menu_popup"
@@ -62,6 +69,11 @@ pub extern service Gtk {
     fn filter(w: u64, cb: std.ffi.CFn<u64>, data: u64) = "gdk_window_add_filter"
     fn keycode(display: u64, keysym: u64) -> u8 = "XKeysymToKeycode"
     fn grab(display: u64, key: i32, mods: u32, window: u64, owner: i32, pointer: i32, keyboard: i32) -> i32 = "XGrabKey"
+    fn ungrab(display: u64, key: i32, mods: u32, window: u64) -> i32 = "XUngrabKey"
+    fn grab_all(display: u64, window: u64, owner: i32, pointer: i32, keyboard: i32, time: u64) -> i32 = "XGrabKeyboard"
+    fn ungrab_all(display: u64, time: u64) -> i32 = "XUngrabKeyboard"
+    fn keysym(display: u64, key: u8, group: i32, level: i32) -> u64 = "XkbKeycodeToKeysym"
+    fn key_name(keysym: u32) -> Option<std.ffi.CStr> = "gdk_keyval_name"
 
     @c_symbol("player_on_draw") fn on_draw() -> std.ffi.CFn<u64>
     @c_symbol("player_on_press") fn on_press() -> std.ffi.CFn<u64>
@@ -90,6 +102,10 @@ pub struct Key {
     kind: i32, serial: u64, sent: i32, display: u64, window: u64, root: u64, sub: u64
     time: u64, x: i32, y: i32, root_x: i32, root_y: i32, state: u32, code: u32
 }
+
+/// GdkRectangle.
+@repr(C) @derive(Copy)
+pub struct Area { x: i32, y: i32, w: i32, h: i32 }
 
 /// Two small numbers in one nonzero word, since a stored 0 reads back as "nothing".
 pub fn pack(x: f64, y: f64) -> u64 {
@@ -156,7 +172,7 @@ pub fn on_tray_menu(tray: u64, button: u32, time: u32, menu: u64) needs { Gtk } 
 @c_fn("player_on_key")
 pub fn on_key(x: Key, _e: u64, w: u64) -> i32 needs { Gtk } {
     if x.kind != 2 { return 0 }
-    Gtk.set_data(w, c"key", x.code.to_u64())
+    Gtk.set_data(w, c"key", ((x.state.to_u64() & MODS) << 32) | x.code.to_u64())
     2
 }
 
@@ -168,9 +184,17 @@ pub struct Shell {
     hide: u64
     quit: u64
     priv tray: u64
-    /// Keycodes of keypad 8, 9, 7 and 4.
-    keys: [u64; 4]
+    /// The "Mini Mode" tick box.
+    mini: u64
+    keys: Vec<Shortcut>
+    /// The keycode of each shortcut, 0 while it has none.
+    priv codes: [u64; 4] = [0; 4]
+    /// The menu items that change a shortcut, and the one that resets them.
+    priv key_items: [u64; 4]
+    priv key_reset: u64
 }
+
+pub const KEY_NAMES: [str; 4] = ["Play / Pause", "Next", "Previous", "Save"]
 
 /// Collects and clears what a callback left.
 pub fn take(o: u64, key: std.ffi.CStr) -> Option<u64> needs { Gtk } {
@@ -184,7 +208,7 @@ priv fn add_item(menu: u64, item: u64, signal: std.ffi.CStr) -> u64 needs { Gtk 
     item
 }
 
-pub fn Shell.open(icon: u64, gifs_on: bool) -> Shell needs { Gtk } {
+pub fn Shell.open(icon: u64, gifs_on: bool, prefs: Prefs) -> Shell needs { Gtk } {
     let w = Gtk.window(0)
     Gtk.title(w, c"SoundCloud Mini Player")
     Gtk.decorated(w, 0)
@@ -193,9 +217,10 @@ pub fn Shell.open(icon: u64, gifs_on: bool) -> Shell needs { Gtk } {
     Gtk.skip_taskbar(w, 1)
     Gtk.skip_pager(w, 1)
     Gtk.type_hint(w, 5)
-    Gtk.position(w, 1)
+    // In the middle, unless `place` puts it back where it was.
+    if !prefs.placed { Gtk.position(w, 1) }
     Gtk.sticky(w)
-    Gtk.size(w, W.to_i32(), H.to_i32())
+    Gtk.size(w, width(prefs.mini).to_i32(), H.to_i32())
     Gtk.paintable(w, 1)
     let visual = Gtk.rgba_visual(Gtk.screen(w))
     if visual != 0 { Gtk.visual(w, visual) }
@@ -209,6 +234,17 @@ pub fn Shell.open(icon: u64, gifs_on: bool) -> Shell needs { Gtk } {
 
     let menu = Gtk.menu()
     let show = add_item(menu, Gtk.item(c"Show Player"), c"activate")
+    let mini_check = Gtk.check(c"Mini Mode")
+    Gtk.set_checked(mini_check, if prefs.mini { 1 } else { 0 })
+    let mini = add_item(menu, mini_check, c"toggled")
+    let shortcuts = Gtk.item(c"Shortcuts")
+    Gtk.append(menu, shortcuts)
+    let key_menu = Gtk.menu()
+    Gtk.submenu(shortcuts, key_menu)
+    let key_items: [u64; 4] = [0; 4]
+    for i in 0..4u64 { key_items[i] = add_item(key_menu, Gtk.item(c""), c"activate") }
+    Gtk.append(key_menu, Gtk.separator())
+    let key_reset = add_item(key_menu, Gtk.item(c"Reset to Defaults"), c"activate")
     let check = Gtk.check(c"Use GIFs")
     Gtk.set_checked(check, if gifs_on { 1 } else { 0 })
     let gifs = add_item(menu, check, c"toggled")
@@ -225,32 +261,156 @@ pub fn Shell.open(icon: u64, gifs_on: bool) -> Shell needs { Gtk } {
         let _ = Gtk.connect(tray, c"activate", Gtk.on_hit(), 0, 0, 0)
         let _ = Gtk.connect(tray, c"popup-menu", Gtk.on_tray_menu(), menu, 0, 0)
     }
-    Shell { window: w, show, gifs, folder, hide, quit, tray, keys: grab_keys(w) }
+    Gtk.filter(Gtk.root(), Gtk.on_key(), w)
+    let s = Shell { window: w, show, gifs, folder, hide, quit, tray, mini, keys: prefs.keys.clone(), key_items, key_reset }
+    for i in 0..4u64 {
+        let _ = s.grab(i)
+        s.label_key(i)
+    }
+    s
 }
 
-/// Ctrl plus keypad 8, 9, 7 and 4, whatever Caps Lock and Num Lock are doing.
-priv fn grab_keys(w: u64) -> [u64; 4] needs { Gtk } {
-    let display = Gtk.display()
-    let root = Gtk.root()
-    let codes: [u64; 4] = [0; 4]
-    let keysyms: [u64; 4] = [0xffb8, 0xffb9, 0xffb7, 0xffb4]
-    // Another program may own a key already; without the trap X would end this one.
+/// The locks that must not matter: none, Caps Lock, Num Lock and both.
+priv const LOCKS: [u64; 4] = [0, 2, 16, 18]
+
+/// Claims shortcut `i` from X. False when the key does not exist here or another program has it.
+priv fn Shell.grab(mut s: Shell, i: u64) -> bool needs { Gtk } {
+    let k = s.keys[i]
+    let code = Gtk.keycode(Gtk.display(), k.sym).to_i32()
+    if code == 0 { return false }
+    // Another program may own the key; without the trap X would end this one.
     Gtk.trap_push()
-    for i in 0..4u64 {
-        let code = Gtk.keycode(display, keysyms[i])
-        codes[i] = code.to_u64()
-        if code != 0 {
-            for locks in [4u32, 4 | 2, 4 | 16, 4 | 2 | 16] {
-                let _ = Gtk.grab(display, code.to_i32(), locks, Gtk.xid(root), 0, 1, 1)
-            }
-        }
-    }
+    for locks in LOCKS { let _ = Gtk.grab(Gtk.display(), code, (k.mods | locks).to_u32(), Gtk.xid(Gtk.root()), 0, 1, 1) }
+    s.codes[i] = code.to_u64()
+    if Gtk.trap_pop() == 0 { return true }
+    s.ungrab(i)
+    false
+}
+
+priv fn Shell.ungrab(mut s: Shell, i: u64) needs { Gtk } {
+    if s.codes[i] == 0 { return }
+    Gtk.trap_push()
+    for locks in LOCKS { let _ = Gtk.ungrab(Gtk.display(), s.codes[i].to_i32(), (s.keys[i].mods | locks).to_u32(), Gtk.xid(Gtk.root())) }
     let _ = Gtk.trap_pop()
-    Gtk.filter(root, Gtk.on_key(), w)
-    codes
+    s.codes[i] = 0
+}
+
+/// Which shortcut a pressed key (from `c"key"`) is.
+pub fn Shell.shortcut(s: Shell, pressed: u64) -> Option<u64> {
+    for i in 0..4u64 { if s.codes[i] != 0 && pressed == (s.keys[i].mods << 32 | s.codes[i]) { return .Some(i) } }
+    .None
+}
+
+/// Gives action `i` new keys. False, keeping the old ones, when another program has them.
+pub fn Shell.set_key(mut s: Shell, i: u64, k: Shortcut) -> bool needs { Gtk } {
+    let old = s.keys[i]
+    s.ungrab(i)
+    s.keys[i] = k
+    let ok = s.grab(i)
+    if !ok {
+        s.keys[i] = old
+        let _ = s.grab(i)
+    }
+    s.label_key(i)
+    ok
+}
+
+/// `set_key` for keys somebody just pressed. Returns what to tell them.
+pub fn Shell.try_key(mut s: Shell, i: u64, k: Shortcut) -> str needs { Gtk } {
+    if !k.is_safe() { return "Add Ctrl, Alt or Super" }
+    for j in 0..4u64 { if j != i && s.keys[j] == k { return "Used by ${KEY_NAMES[j]}" } }
+    if s.set_key(i, k) { "Shortcut saved" } else { "Used by another app" }
+}
+
+pub fn Shell.reset_keys(mut s: Shell) needs { Gtk } {
+    // Let go of all of them first: one may hold another one's default.
+    for i in 0..4u64 { s.ungrab(i) }
+    s.keys = [k for k in DEFAULT_KEYS]
+    for i in 0..4u64 {
+        let _ = s.grab(i)
+        s.label_key(i)
+    }
+}
+
+priv fn Shell.label_key(s: Shell, i: u64) needs { Gtk } {
+    let taken = if s.codes[i] == 0 { "  (in use elsewhere)" } else { "" }
+    provide { std.mem.Arena } {
+        let label = "${KEY_NAMES[i]}:  ${key_label(s.keys[i])}$taken"
+        Gtk.relabel(s.key_items[i], std.ffi.CStr.from_str(label) ?? c"?")
+    }
+}
+
+/// "Ctrl + Numpad 8".
+pub fn key_label(k: Shortcut) -> str needs { Gtk } {
+    let out = ""
+    if k.mods & 4 != 0 { out.push("Ctrl + ") }
+    if k.mods & 8 != 0 { out.push("Alt + ") }
+    if k.mods & 64 != 0 { out.push("Super + ") }
+    if k.mods & 1 != 0 { out.push("Shift + ") }
+    if k.sym >= 0xffb0 && k.sym <= 0xffb9 { return "${out}Numpad ${k.sym - 0xffb0}" }
+    let name = "?"
+    if Gtk.key_name(k.sym.to_u32()) is .Some(c) { name = c.to_str() ?? "?" }
+    if name.starts_with("XF86") { name = name[4..name.len()].clone() }
+    if name.starts_with("KP_") { name = "Numpad ${name[3..name.len()]}" }
+    if name.len() == 1 { name = std.text.ascii_upper_str(name) }
+    "$out${name.replace("_", " ")}"
+}
+
+/// The shortcut the menu asks to change.
+pub fn Shell.key_wanted(s: Shell) -> Option<u64> needs { Gtk } {
+    let out: Option<u64> = .None
+    for i in 0..4u64 { if take(s.key_items[i], c"hit").is_some() { out = .Some(i) } }
+    out
+}
+
+pub fn Shell.reset_wanted(s: Shell) -> bool needs { Gtk } { take(s.key_reset, c"hit").is_some() }
+
+/// Sends every key here until `release_keyboard`. False while something else, like the closing
+/// menu, still holds the keyboard.
+pub fn Shell.hold_keyboard(s: Shell) -> bool needs { Gtk } {
+    let _ = take(s.window, c"key")
+    Gtk.grab_all(Gtk.display(), Gtk.xid(Gtk.root()), 0, 1, 1, 0) == 0
+}
+
+pub fn Shell.release_keyboard(s: Shell) needs { Gtk } { let _ = Gtk.ungrab_all(Gtk.display(), 0) }
+
+/// What a pressed key (from `c"key"`) is as a shortcut. None for Shift, Ctrl and the like alone.
+pub fn read_key(pressed: u64) -> Option<Shortcut> needs { Gtk } {
+    let code = (pressed & 0xff).to_u8()
+    let sym = Gtk.keysym(Gtk.display(), code, 0, 0)
+    // The keypad's plain level is arrows; its digits tell it apart from the real arrows.
+    if sym >= 0xff95 && sym <= 0xff9f { sym = Gtk.keysym(Gtk.display(), code, 0, 1) }
+    if sym == 0 || (sym >= 0xffe1 && sym <= 0xffee) || (sym >= 0xfe01 && sym <= 0xfe13) || sym == 0xff7f || sym == 0xff7e { return .None }
+    .Some(Shortcut { sym, mods: pressed >> 32 })
+}
+
+/// Lets the window manager move the window, from a press at `root` (packed) and `time`.
+pub fn Shell.drag(s: Shell, root: u64, time: u64) needs { Gtk } {
+    let (x, y) = unpack(root)
+    Gtk.drag(s.window, 1, x.to_i32(), y.to_i32(), time.to_u32())
 }
 
 pub fn Shell.tray_hit(s: Shell) -> bool needs { Gtk } { s.tray != 0 && take(s.tray, c"hit").is_some() }
+
+/// Moves the window to `x`, `y`, but never off the edge of the nearest screen.
+pub fn Shell.place(s: Shell, x: i64, y: i64, mini: bool) needs { Gtk } {
+    let (w, h) = (width(mini).to_i32(), H.to_i32())
+    let (px, py) = (std.num.clamp(x, -30_000, 30_000).to_i32(), std.num.clamp(y, -30_000, 30_000).to_i32())
+    let area = Area { x: 0, y: 0, w: 0, h: 0 }
+    let monitor = Gtk.monitor_at(Gtk.gdk_display(), px + w / 2, py + h / 2)
+    if monitor != 0 { Gtk.monitor_area(monitor, mut area) }
+    if area.w < w || area.h < h { return }
+    Gtk.move_to(s.window, std.num.clamp(px, area.x, area.x + area.w - w), std.num.clamp(py, area.y, area.y + area.h - h))
+}
+
+pub fn Shell.where_is(s: Shell) -> (i64, i64) needs { Gtk } {
+    let x: i32 = 0
+    let y: i32 = 0
+    Gtk.where_is(s.window, mut x, mut y)
+    (x.to_i64(), y.to_i64())
+}
+
+pub fn Shell.resize(s: Shell, mini: bool) needs { Gtk } { Gtk.size(s.window, width(mini).to_i32(), H.to_i32()) }
 
 /// Puts the window on screen, above the others.
 pub fn Shell.reveal(s: Shell) needs { Gtk } {

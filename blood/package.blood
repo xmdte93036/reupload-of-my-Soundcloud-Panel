@@ -1,13 +1,14 @@
 /// SoundCloud Mini Player: a native always-on-top card for SoundCloud and Spotify.
 Package {
     name: "player"
-    version: "4.0.0"
+    version: "4.1.0"
     entry: "player.main"
     deps: [Dep { name: "audio", source: .Blood }]
     ffi: Ffi {
         symbols: [
             "gtk_*", "gdk_*", "g_*", "cairo_*", "pango_*",
-            "XGrabKey", "XUngrabKey", "XKeysymToKeycode", "player_*",
+            "XGrabKey", "XUngrabKey", "XKeysymToKeycode", "XGrabKeyboard", "XUngrabKeyboard",
+            "XkbKeycodeToKeysym", "memcpy", "player_*",
         ]
         linux: Link {
             libs: [

@@ -8,13 +8,14 @@ const {
   desktopCapturer,
   globalShortcut,
   shell,
+  screen,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL, fileURLToPath } = require('url');
-const WebSocket = require('ws');
-const { startSoundcloudMiniPlayerBridge } = require('./server.js');
+const { startBridge } = require('./server.js');
+const { ACTIONS, readKeys, keysLabel } = require('./shortcuts.js');
 
 const APP_DISPLAY_NAME = 'SoundCloud Mini Player';
 
@@ -252,7 +253,8 @@ function writeAppDesktopShortcut() {
   const dir = userDesktopDir();
   if (!dir || !fs.existsSync(dir)) return;
   const icon = resolveAppIconPath();
-  const target = process.env.APPIMAGE || process.execPath;
+  // The portable .exe unpacks itself to a temporary folder; the variable names the real file.
+  const target = process.env.APPIMAGE || process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
   try {
     if (process.platform === 'linux') {
       const execLine = isPackaged
@@ -276,14 +278,16 @@ function writeAppDesktopShortcut() {
     } else if (process.platform === 'win32') {
       const link = path.join(dir, `${APP_DISPLAY_NAME}.lnk`);
       const opts = {
-        target: process.execPath,
-        cwd: isPackaged ? path.dirname(process.execPath) : __dirname,
+        target,
+        cwd: isPackaged ? path.dirname(target) : __dirname,
         description: APP_DISPLAY_NAME,
       };
       if (!isPackaged) opts.args = '.';
-      if (icon) opts.icon = icon;
+      if (icon && !isPackaged) opts.icon = icon;
       if (!fs.existsSync(link)) {
         shell.writeShortcutLink(link, 'create', opts);
+      } else if (!fs.existsSync(shell.readShortcutLink(link).target)) {
+        shell.writeShortcutLink(link, 'replace', opts); // 3.3.0 pointed it at that temporary folder
       }
     }
   } catch (err) {
@@ -387,6 +391,16 @@ function ensureSoundCloudCdnReferer() {
       '*://*.spotify.com/*',
     ],
   };
+  // Lets the "cover" theme read the colours of an image from another site.
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (details.resourceType !== 'image') return callback({});
+    const responseHeaders = { ...details.responseHeaders };
+    for (const name of Object.keys(responseHeaders)) {
+      if (name.toLowerCase() === 'access-control-allow-origin') delete responseHeaders[name];
+    }
+    responseHeaders['Access-Control-Allow-Origin'] = ['*'];
+    callback({ responseHeaders });
+  });
   session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
     const url = details.url || '';
     const referer =
@@ -403,212 +417,205 @@ function ensureSoundCloudCdnReferer() {
 let mainWindow;
 let tray = null;
 let isQuitting = false;
-let ws = null;
-let reconnectTimer = null;
-const WS_URL = 'ws://127.0.0.1:8765';
 
-const { OPEN: READY_OPEN, CONNECTING: READY_CONNECTING } = WebSocket;
+/** The tab (or Spotify) the card follows, and what it plays. */
+let source = null;
+const NO_TRACK = { song: '', artist: '', albumArt: null, isPlaying: false, isLiked: false };
+let track = { ...NO_TRACK };
+let listening = false;
 
-const outgoingQueue = [];
+const toCard = (channel, value) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value);
+};
+const isOpen = (client) => client?.readyState === 1;
+const spotifyConfigMessage = () => ({ type: 'spotify-config', ...readSpotifyConfig(), timestamp: Date.now() });
 
-/** Last track payload from the browser/Spicetify bridge (for play/pause hotkey). */
-let lastBridgeTrack = { isPlaying: false };
-/** JSON of the last processed bridge message — suppresses relayed duplicates. */
-let lastBridgeMessage = '';
-
-const GLOBAL_HOTKEYS = [
-  { accelerator: 'Control+num8', action: 'playPause' },
-  { accelerator: 'Control+num9', action: 'next' },
-  { accelerator: 'Control+num7', action: 'previous' },
-  { accelerator: 'Control+num4', action: 'like' },
-];
-
-function sendSpotifyConfigToBridge() {
-  const cfg = readSpotifyConfig();
-  const payload = {
-    type: 'spotify-config',
-    savePlaylistUri: cfg.savePlaylistUri,
-    savePlaylistName: cfg.savePlaylistName,
-    timestamp: Date.now(),
-  };
-  if (ws && ws.readyState === READY_OPEN) {
-    try {
-      ws.send(JSON.stringify(payload));
-    } catch (err) {
-      console.error('WebSocket config send failed:', err.message);
-    }
-  } else {
-    outgoingQueue.push(payload);
-    if (!ws || ws.readyState !== READY_CONNECTING) {
-      connectBridge();
-    }
+function onBridgeMessage(message, client) {
+  if (message.type === 'request-spotify-config') {
+    if (client.trusted) client.send(JSON.stringify(spotifyConfigMessage()));
+    return;
   }
+  if (message.type === 'spotify-config') {
+    if (client.trusted) writeSpotifyConfig(message);
+    return;
+  }
+  if (typeof message.song !== 'string' && typeof message.isPlaying !== 'boolean') return;
+  // A paused tab must not talk over the one that is playing.
+  if (client !== source && !message.isPlaying && track.isPlaying && isOpen(source)) return;
+  if (client !== source || (typeof message.song === 'string' && message.song !== track.song)) {
+    track = { ...NO_TRACK, isPlaying: client === source && track.isPlaying };
+  }
+  source = client;
+  for (const key of ['song', 'artist']) if (typeof message[key] === 'string') track[key] = message[key];
+  for (const key of ['isPlaying', 'isLiked']) if (typeof message[key] === 'boolean') track[key] = message[key];
+  if ('albumArt' in message) track.albumArt = typeof message.albumArt === 'string' ? message.albumArt : null;
+  toCard('track-update', track);
+}
+
+function onBridgeClose(client) {
+  if (client !== source) return;
+  source = null;
+  track.isPlaying = false;
+  toCard('track-update', track);
 }
 
 function sendBridgeCommand(action) {
+  if (!isOpen(source)) return;
   const command = { action, timestamp: Date.now() };
-  if (action === 'like') {
-    const cfg = readSpotifyConfig();
-    if (cfg.savePlaylistUri) {
-      command.savePlaylistUri = cfg.savePlaylistUri;
-      if (cfg.savePlaylistName) command.savePlaylistName = cfg.savePlaylistName;
-    }
+  if (action === 'like' && source.trusted) {
+    const { savePlaylistUri, savePlaylistName } = readSpotifyConfig();
+    if (savePlaylistUri) Object.assign(command, { savePlaylistUri, savePlaylistName });
   }
-  if (ws && ws.readyState === READY_OPEN) {
-    try {
-      ws.send(JSON.stringify(command));
-      return;
-    } catch (err) {
-      console.error('WebSocket send failed:', err.message);
+  source.send(JSON.stringify(command));
+}
+
+const SIZES = { full: [360, 105], mini: [142, 105] };
+/** How the card was left. `keys` holds only the shortcuts that were changed, by action. */
+let prefs = { mini: false, x: null, y: null, keys: {} };
+const prefsPath = () => path.join(app.getPath('userData'), 'prefs.json');
+
+function readPrefs() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(prefsPath(), 'utf8'));
+    prefs.mini = saved.mini === true;
+    if (Number.isInteger(saved.x) && Number.isInteger(saved.y)) ({ x: prefs.x, y: prefs.y } = saved);
+    for (const { action } of ACTIONS) {
+      if (typeof saved.keys?.[action] === 'string') prefs.keys[action] = saved.keys[action];
     }
-  }
-  outgoingQueue.push(command);
-  if (!ws || ws.readyState !== READY_CONNECTING) {
-    connectBridge();
+  } catch {
+    /* first run, or unreadable: the defaults */
   }
 }
 
-function handleGlobalHotkey(kind) {
-  switch (kind) {
-    case 'playPause':
-      sendBridgeCommand(lastBridgeTrack.isPlaying ? 'pause' : 'play');
-      break;
-    case 'next':
-      sendBridgeCommand('next');
-      break;
-    case 'previous':
-      sendBridgeCommand('previous');
-      break;
-    case 'like':
-      sendBridgeCommand('like');
-      break;
-    default:
-      break;
+function writePrefs() {
+  try {
+    fs.writeFileSync(`${prefsPath()}.new`, JSON.stringify(prefs, null, 2));
+    fs.renameSync(`${prefsPath()}.new`, prefsPath());
+  } catch (err) {
+    console.warn('Could not save prefs.json:', err.message);
+  }
+}
+
+/** Words that take the place of the title for a while. */
+let notice = '';
+let noticeTimer = null;
+function say(text, ms = 2000) {
+  clearTimeout(noticeTimer);
+  notice = text;
+  noticeTimer = text ? setTimeout(say, ms, '') : null;
+  if (!text) stopChanging();
+  layoutCard();
+  toCard('notice', text);
+}
+
+// Mini mode has no room for words, so it opens up while there is something to say.
+const isMini = () => prefs.mini && !notice;
+
+/** Sizes the card and puts it where it was left, but never off the edge of the nearest screen. */
+function layoutCard() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const [width, height] = SIZES[isMini() ? 'mini' : 'full'];
+  const now = mainWindow.getBounds();
+  const want = { x: prefs.x ?? now.x, y: prefs.y ?? now.y, width, height };
+  const area = screen.getDisplayMatching(want).bounds;
+  want.x = Math.max(area.x, Math.min(want.x, area.x + area.width - width));
+  want.y = Math.max(area.y, Math.min(want.y, area.y + area.height - height));
+  if (now.width !== width || now.height !== height) {
+    // Smallest first: a minimum above the maximum is refused.
+    mainWindow.setMinimumSize(...SIZES.mini);
+    mainWindow.setMaximumSize(width, height);
+    mainWindow.setMinimumSize(width, height);
+  }
+  if (now.x !== want.x || now.y !== want.y || now.width !== width || now.height !== height) mainWindow.setBounds(want);
+  toCard('mini', isMini());
+}
+
+let moveTimer = null;
+function rememberPlace() {
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => {
+    // Not while it is opened up for a notice: that may have pushed it aside.
+    if (!mainWindow || mainWindow.isDestroyed() || (prefs.mini && notice)) return;
+    const { x, y } = mainWindow.getBounds();
+    if (x === prefs.x && y === prefs.y) return;
+    Object.assign(prefs, { x, y });
+    writePrefs();
+  }, 400);
+}
+
+function runAction(action) {
+  sendBridgeCommand(action === 'playPause' ? (track.isPlaying ? 'pause' : 'play') : action);
+}
+
+const keysOf = ({ action, keys }) => prefs.keys[action] ?? keys;
+/** Actions whose shortcut another program has. */
+const taken = new Set();
+
+function register(entry, keys) {
+  try {
+    return globalShortcut.register(keys, () => runAction(entry.action));
+  } catch {
+    return false; // not a real shortcut, from an edited file
   }
 }
 
 function registerGlobalHotkeys() {
   globalShortcut.unregisterAll();
-  for (const { accelerator, action } of GLOBAL_HOTKEYS) {
-    const ok = globalShortcut.register(accelerator, () => handleGlobalHotkey(action));
-    if (!ok) {
-      console.warn(`Could not register global hotkey: ${accelerator}`);
-    }
+  taken.clear();
+  for (const entry of ACTIONS) if (!register(entry, keysOf(entry))) taken.add(entry.action);
+  refreshTrayMenu();
+}
+
+/** The shortcut being changed from the tray. */
+let changing = null;
+function startChanging(entry) {
+  showPlayer();
+  globalShortcut.unregisterAll(); // or the old keys would act instead of arriving here
+  changing = entry;
+  say(`${entry.name}: press keys`, 8000);
+}
+
+function stopChanging() {
+  if (!changing) return;
+  changing = null;
+  registerGlobalHotkeys();
+}
+
+/** A key pressed on the card while a shortcut is being changed. */
+function onCardKey(event, input) {
+  if (!changing || input.type !== 'keyDown') return;
+  event.preventDefault();
+  if (input.key === 'Escape') return say('');
+  const keys = readKeys(input);
+  if (keys === null) return;
+  const entry = changing;
+  const same = ACTIONS.find((other) => other !== entry && keysOf(other) === keys);
+  let answer = 'Shortcut saved';
+  if (!keys) answer = 'Add Ctrl, Alt or Win';
+  else if (same) answer = `Used by ${same.name}`;
+  else if (!register(entry, keys)) answer = 'Used by another app';
+  else {
+    prefs.keys[entry.action] = keys;
+    writePrefs();
   }
+  stopChanging();
+  say(answer);
 }
 
-function unregisterGlobalHotkeys() {
-  globalShortcut.unregisterAll();
-}
-
-function pushConnectionStatus(connected) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('connection-status', connected);
-}
-
-function flushOutgoingQueue() {
-  if (!ws || ws.readyState !== READY_OPEN) return;
-  while (outgoingQueue.length) {
-    const payload = outgoingQueue.shift();
-    try {
-      ws.send(JSON.stringify(payload));
-    } catch (err) {
-      console.error('Failed to send on WebSocket:', err.message);
-      break;
-    }
-  }
-}
-
-function teardownSocket() {
-  if (!ws) return;
-  ws.removeAllListeners();
-  try {
-    ws.close();
-  } catch (e) {
-    /* ignore */
-  }
-  ws = null;
-}
-
-function connectBridge() {
-  if (ws && ws.readyState === READY_CONNECTING) return;
-
-  teardownSocket();
-  ws = new WebSocket(WS_URL);
-
-  ws.on('open', () => {
-    console.log('Electron connected to bridge (port 8765)');
-    pushConnectionStatus(true);
-    sendSpotifyConfigToBridge();
-    flushOutgoingQueue();
-  });
-
-  ws.on('message', (data) => {
-    try {
-      const message = JSON.parse(data);
-      // Drop relayed duplicates (e.g. our own spotify-config echoed back).
-      // The bridge broadcasts everything to everyone, so echoes are expected.
-      if (message && typeof message === 'object') {
-        const key = JSON.stringify(message);
-        if (key === lastBridgeMessage) return;
-        lastBridgeMessage = key;
-      }
-      if (message && message.type === 'request-spotify-config') {
-        sendSpotifyConfigToBridge();
-        return;
-      }
-      if (message && message.type === 'spotify-config') {
-        writeSpotifyConfig({
-          savePlaylistUri: message.savePlaylistUri,
-          savePlaylistName: message.savePlaylistName,
-        });
-        return;
-      }
-      if (message && typeof message === 'object') {
-        lastBridgeTrack = {
-          isPlaying: !!message.isPlaying,
-          song: message.song,
-          artist: message.artist,
-        };
-      }
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('track-update', message);
-      }
-    } catch (err) {
-      console.error('Invalid JSON from bridge:', err.message);
-    }
-  });
-
-  ws.on('close', () => {
-    pushConnectionStatus(false);
-    scheduleReconnect();
-  });
-
-  ws.on('error', () => {
-    // `close` usually follows; still schedule reconnect defensively
-    pushConnectionStatus(false);
-  });
-}
-
-function scheduleReconnect() {
-  teardownSocket();
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    connectBridge();
-  }, 1200);
+function showPlayer() {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function createWindow() {
   ensureSoundCloudCdnReferer();
   const iconPath = resolveAppIconPath();
   mainWindow = new BrowserWindow({
-    width: 360,
-    height: 105,
-    minWidth: 360,
-    minHeight: 105,
-    maxWidth: 360,
-    maxHeight: 105,
+    width: SIZES.full[0],
+    height: SIZES.full[1],
+    // Without a remembered place it opens in the middle.
+    ...(prefs.x === null ? {} : { x: prefs.x, y: prefs.y }),
     backgroundColor: '#00000000',
     transparent: true,
     frame: false,
@@ -642,21 +649,24 @@ function createWindow() {
 
   mainWindow.loadFile('index.html');
   mainWindow.webContents.on('did-finish-load', () => {
-    pushConnectionStatus(!!(ws && ws.readyState === READY_OPEN));
+    toCard('connection-status', listening);
+    if (track.song) toCard('track-update', track);
+    layoutCard();
   });
+  mainWindow.webContents.on('before-input-event', onCardKey);
+  mainWindow.on('blur', () => {
+    // Keys would go to another program. The closing tray menu can take the focus for a moment.
+    setTimeout(() => changing && !mainWindow?.isFocused() && say(''), 500);
+  });
+  mainWindow.on('move', rememberPlace);
 
   let resizeTimeout = null;
   mainWindow.on('resize', () => {
     if (resizeTimeout) clearTimeout(resizeTimeout);
     resizeTimeout = setTimeout(() => {
-      const [width, height] = mainWindow.getSize();
-      if (width !== 360 || height !== 105) {
-        mainWindow.setSize(360, 105, false);
-      }
+      layoutCard();
     }, 100);
   });
-
-  connectBridge();
 
   mainWindow.on('close', (event) => {
     if (isQuitting) return;
@@ -680,21 +690,13 @@ function createTray() {
 
   tray = new Tray(iconPath);
   tray.setToolTip(APP_DISPLAY_NAME);
-  tray.on('double-click', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      createWindow();
-    }
-    if (mainWindow) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
-  });
+  tray.on('double-click', showPlayer);
 
   refreshTrayMenu();
   return tray;
 }
 
-/** Rebuilds the menu so the GIF toggle shows its state (some Linux trays draw checkboxes faintly). */
+/** Rebuilds the menu so its toggles show their state (some Linux trays draw checkboxes faintly). */
 function refreshTrayMenu() {
   if (!tray) return;
   const gifOn = readGifConfig().enabled;
@@ -702,15 +704,37 @@ function refreshTrayMenu() {
     Menu.buildFromTemplate([
       {
         label: 'Show Player',
-        click: () => {
-          if (!mainWindow || mainWindow.isDestroyed()) {
-            createWindow();
-          }
-          if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
-          }
+        click: showPlayer,
+      },
+      {
+        label: `Mini Mode  ${prefs.mini ? '[✓]' : '[  ]'}`,
+        type: 'checkbox',
+        checked: prefs.mini,
+        click: (item) => {
+          prefs.mini = item.checked;
+          writePrefs();
+          refreshTrayMenu();
+          layoutCard();
         },
+      },
+      {
+        label: 'Shortcuts',
+        submenu: [
+          ...ACTIONS.map((entry) => ({
+            label: `${entry.name}:  ${keysLabel(keysOf(entry))}${taken.has(entry.action) ? '  (in use elsewhere)' : ''}`,
+            click: () => startChanging(entry),
+          })),
+          { type: 'separator' },
+          {
+            label: 'Reset to Defaults',
+            click: () => {
+              prefs.keys = {};
+              writePrefs();
+              registerGlobalHotkeys();
+              say('Shortcuts reset');
+            },
+          },
+        ],
       },
       {
         label: `Use GIFs  ${gifOn ? '[✓]' : '[  ]'}`,
@@ -758,7 +782,15 @@ app.whenReady().then(() => {
   ensureSpotifyDirectory();
   writeSaveTargetLog(readSpotifyConfig());
   writeAppDesktopShortcut();
-  startSoundcloudMiniPlayerBridge();
+  readPrefs();
+  startBridge({
+    onMessage: onBridgeMessage,
+    onClose: onBridgeClose,
+    onListening: (ok) => {
+      listening = ok;
+      toCard('connection-status', ok);
+    },
+  });
   ensureSoundCloudCdnReferer();
   // Auto-grant desktop capture with loopback audio for bass visualizer.
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
@@ -798,9 +830,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
-  unregisterGlobalHotkeys();
-  if (reconnectTimer) clearTimeout(reconnectTimer);
-  teardownSocket();
+  globalShortcut.unregisterAll();
   if (tray) {
     tray.destroy();
     tray = null;
@@ -812,6 +842,21 @@ ipcMain.on('send-command', (_event, command) => {
   if (command?.action) {
     sendBridgeCommand(command.action);
   }
+});
+
+// The cover is a button, so Windows does not let it drag the window by itself.
+let dragFrom = null;
+ipcMain.on('drag:start', () => {
+  const cursor = screen.getCursorScreenPoint();
+  const { x, y } = mainWindow.getBounds();
+  dragFrom = { x: x - cursor.x, y: y - cursor.y };
+});
+ipcMain.on('drag:move', () => {
+  if (!dragFrom) return;
+  const cursor = screen.getCursorScreenPoint();
+  const [width, height] = SIZES[isMini() ? 'mini' : 'full'];
+  // With the size: moving alone makes the window grow on scaled Windows screens.
+  mainWindow.setBounds({ x: dragFrom.x + cursor.x, y: dragFrom.y + cursor.y, width, height });
 });
 
 ipcMain.handle('gifs:is-enabled', () => readGifConfig().enabled);

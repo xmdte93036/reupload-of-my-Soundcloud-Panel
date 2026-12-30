@@ -1,4 +1,5 @@
-/// The five looks. Every number here comes from the original card's CSS.
+/// The looks. The numbers come from the original card's CSS, except "cover", which takes its
+/// colours from the artwork.
 namespace player
 
 @derive(Copy)
@@ -34,7 +35,65 @@ pub struct Theme {
     art_gloss: Rgba
 }
 
-pub const THEMES: [str; 5] = ["regular", "transparent", "autumn", "winter", "kawaii"]
+pub const THEMES: [str; 6] = ["regular", "transparent", "autumn", "winter", "kawaii", "cover"]
+
+priv fn mix(a: Rgba, b: Rgba, t: f64, alpha: f64) -> Rgba {
+    Rgba { r: std.f64.lerp(a.r, b.r, t), g: std.f64.lerp(a.g, b.g, t), b: std.f64.lerp(a.b, b.b, t), a: alpha }
+}
+
+/// The "cover" look around `c`, a colour from `lead_color`. Always dark, so white text stays readable.
+pub fn cover_theme(c: Rgba) -> Theme {
+    let dark = black(1.0)
+    let light = white(1.0)
+    Theme {
+        glow: .Some(Glow { rx: 1.15, ry: 0.9, cx: 0.16, cy: -0.08, end: 0.56, color: mix(c, dark, 0.0, 0.2) })
+        angle: 160.0
+        card: [
+            Stop { at: 0.0, color: mix(c, dark, 0.74, 0.96) },
+            Stop { at: 1.0, color: mix(c, dark, 0.9, 0.97) },
+        ]
+        border: mix(c, light, 0.3, 0.18)
+        rim: mix(c, dark, 0.0, 0.2)
+        gloss: mix(c, light, 0.6, 0.1)
+        bar: [mix(c, light, 0.75, 0.95), mix(c, light, 0.1, 0.62), mix(c, light, 0.75, 0.18)]
+        shadow_y: 6.0
+        shadow_blur: 22.0
+        shadow: black(0.5)
+        ring: mix(c, dark, 0.0, 0.14)
+        art_gloss: mix(c, light, 0.6, 0.12)
+    }
+}
+
+/// The colour that stands out most in `px` (blue, green, red, unused), at full brightness.
+/// The average of a cover is nearly always mud, so the strongest of twelve hues wins.
+pub fn lead_color(px: [u8]) -> Rgba {
+    let sums: [[f64; 4]; 12] = [[0.0; 4]; 12]
+    let n = px.len() / 4
+    for i in 0..n {
+        let (b, g, r) = (px[i * 4].to_f64() / 255.0, px[i * 4 + 1].to_f64() / 255.0, px[i * 4 + 2].to_f64() / 255.0)
+        let hi = std.f64.max(r, std.f64.max(g, b))
+        let d = hi - std.f64.min(r, std.f64.min(g, b))
+        if d <= 0.0 { continue }
+        let hue = if hi == r { 6.0 + (g - b) / d } else if hi == g { 2.0 + (b - r) / d } else { 4.0 + (r - g) / d }
+        // Half a step over, so that red sits inside one bin instead of on the seam.
+        let bin = (hue * 2.0 + 0.5).to_u64() % 12
+        let weight = d * hi
+        sums[bin][0] += r * weight
+        sums[bin][1] += g * weight
+        sums[bin][2] += b * weight
+        sums[bin][3] += weight
+    }
+    let best = sums[0]
+    let total = 0.0
+    for s in sums {
+        total += s[3]
+        if s[3] > best[3] { best = s }
+    }
+    // Black and white covers.
+    if total <= n.to_f64() * 0.01 { return rgba(200, 204, 214, 1.0) }
+    let hi = std.f64.max(best[0], std.f64.max(best[1], best[2]))
+    Rgba { r: best[0] / hi, g: best[1] / hi, b: best[2] / hi, a: 1.0 }
+}
 
 pub fn theme(name: str) -> Theme {
     match name {

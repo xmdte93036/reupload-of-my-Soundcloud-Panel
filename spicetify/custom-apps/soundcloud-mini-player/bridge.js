@@ -9,6 +9,7 @@
 
   let ws = null;
   let sent = '';
+  let saved = ''; // the track saved last, which may be in a playlist only
   let save = { savePlaylistUri: '', savePlaylistName: '' };
   // True when a playlist was picked while the mini player was closed.
   let unsent = false;
@@ -50,6 +51,7 @@
         ? `https://i.scdn.co/image/${image.slice('spotify:image:'.length)}`
         : image.startsWith('https:') ? image : null,
       isPlaying: !isPaused,
+      isLiked: meta['collection.in_collection'] === 'true' || item.uri === saved,
     };
   }
 
@@ -74,6 +76,8 @@
       const name = command.savePlaylistName || save.savePlaylistName || 'playlist';
       try {
         await PlaylistAPI.add(playlist, [uri], { after: 'end' });
+        saved = uri;
+        report(player);
         return say(`Added to ${name}`);
       } catch (error) {
         // Keep the choice: being offline for a moment fails here too.
@@ -83,6 +87,8 @@
     }
     try {
       await LibraryAPI.add({ uris: [uri] });
+      saved = uri;
+      report(player);
       say(`${missed}Saved to Liked Songs`, !!missed);
     } catch (error) {
       console.error('[Mini Player] could not save', error);

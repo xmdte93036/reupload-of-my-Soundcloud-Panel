@@ -1,61 +1,48 @@
+// The local WebSocket server the browser extension and Spicetify talk to.
 const WebSocket = require('ws');
 
-const DEFAULT_PORT = Number(process.env.SOUNDCLOUD_MINI_PLAYER_WS_PORT || 8765);
+const PORT = Number(process.env.SOUNDCLOUD_MINI_PLAYER_WS_PORT || 8765);
+const RETRY_MS = 3000;
+const PAGES = ['https://soundcloud.com', 'https://open.spotify.com', 'https://xpui.app.spotify.com'];
 
-let wssInstance = null;
+/** Pages and extensions that may drive the player. Without this check any web page could. */
+function isTrusted(origin) {
+  return !origin || PAGES.includes(origin) || /^(chrome|moz)-extension:\/\//.test(origin);
+}
 
-function startSoundcloudMiniPlayerBridge(port) {
-  const listenPort = port != null ? Number(port) : DEFAULT_PORT;
-  if (wssInstance) {
-    return wssInstance;
-  }
-
-  const wss = new WebSocket.Server({ port: listenPort, host: '127.0.0.1' });
-  wssInstance = wss;
-
-  wss.on('listening', () => {
-    console.log(`Mini-player bridge listening on ws://127.0.0.1:${listenPort}`);
+/**
+ * onMessage(message, client), onClose(client), onListening(isListening).
+ * client.trusted is false for a page whose origin the browser hid ("null", sent by version 3.3 of
+ * the Firefox add-on): it may report tracks, but not see or change where songs are saved.
+ */
+function startBridge({ onMessage, onClose, onListening }) {
+  const wss = new WebSocket.Server({
+    port: PORT,
+    host: '127.0.0.1',
+    maxPayload: 1024 * 1024,
+    verifyClient: ({ origin }) => isTrusted(origin) || origin === 'null',
   });
-
-  wss.on('connection', (client) => {
-    client.on('message', (raw) => {
-      const payload = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
-      wss.clients.forEach((other) => {
-        if (other !== client && other.readyState === WebSocket.OPEN) {
-          other.send(payload);
-        }
-      });
-    });
-
-    client.on('close', () => {});
-
-    client.on('error', (error) => {
-      console.warn('Bridge client error:', error.message);
-    });
-  });
-
+  wss.on('listening', () => onListening(true));
   wss.on('error', (error) => {
-    if (error.code === 'EADDRINUSE') {
-      console.error(
-        `Port ${listenPort} is already in use (another Mini-Player or app?). Quit the other process or set SOUNDCLOUD_MINI_PLAYER_WS_PORT.`,
-      );
-    } else {
-      console.error('WebSocket server error:', error.message);
-    }
-    wssInstance = null;
-    if (require.main === module) {
-      process.exit(1);
-    }
+    // Usually another copy of the player has the port; it may go away.
+    console.error('Bridge:', error.message);
+    onListening(false);
+    setTimeout(startBridge, RETRY_MS, { onMessage, onClose, onListening });
   });
-
-  return wss;
+  wss.on('connection', (client, request) => {
+    client.trusted = isTrusted(request.headers.origin);
+    client.on('message', (raw) => {
+      let message;
+      try {
+        message = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (message && typeof message === 'object') onMessage(message, client);
+    });
+    client.on('error', (error) => console.warn('Bridge client:', error.message));
+    client.on('close', () => onClose(client));
+  });
 }
 
-if (require.main === module) {
-  startSoundcloudMiniPlayerBridge();
-}
-
-module.exports = {
-  startSoundcloudMiniPlayerBridge,
-  DEFAULT_PORT,
-};
+module.exports = { startBridge, isTrusted };

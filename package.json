@@ -1,7 +1,7 @@
 {
   "name": "soundcloud-mini-player",
-  "version": "3.3.0",
-  "description": "SoundCloud mini-player with desktop visualizer and GIF artwork (open source)",
+  "version": "4.1.0",
+  "description": "SoundCloud, Spotify and YouTube Music mini player for Windows",
   "main": "main.js",
   "license": "MIT",
   "author": "soundcloud-mini-player contributors",
@@ -12,8 +12,6 @@
   },
   "scripts": {
     "start": "electron .",
-    "start:dev": "concurrently -n server,app -k \"node server.js\" \"npx wait-on tcp:127.0.0.1:8765 --timeout 120000 && npx electron .\"",
-    "server": "node server.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win portable:x64",
     "dist:linux": "electron-builder --linux AppImage"
@@ -26,22 +24,22 @@
       "output": "release"
     },
     "files": [
-      "**/*",
-      "!release/**",
-      "!.git/**",
-      "gifs/**/*"
+      "main.js",
+      "server.js",
+      "shortcuts.js",
+      "cover-color.js",
+      "index.html",
+      "assets/**/*",
+      "LICENSE"
     ],
     "asar": false,
     "extraResources": [
       {
         "from": "gifs",
         "to": "gifs",
-        "filter": ["**/*"]
-      },
-      {
-        "from": "spotify",
-        "to": "spotify",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {

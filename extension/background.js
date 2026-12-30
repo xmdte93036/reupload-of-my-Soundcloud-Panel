@@ -14,9 +14,19 @@ function connect(port) {
     if (sockets.get(port) === ws) port.postMessage({ action: 'report' });
   };
   ws.onmessage = (event) => {
-    if (sockets.get(port) === ws) port.postMessage(JSON.parse(event.data));
+    if (sockets.get(port) !== ws) return;
+    const message = JSON.parse(event.data);
+    if (message.action === 'show') show(port.sender.tab.id);
+    else port.postMessage(message);
   };
   ws.onclose = () => setTimeout(connect, RETRY_MS, port);
+}
+
+// A page cannot bring its own tab forward, so this happens here.
+function show(tabId) {
+  chrome.tabs.update(tabId, { active: true }, (tab) => {
+    if (tab) chrome.windows.update(tab.windowId, { focused: true });
+  });
 }
 
 const isOpen = (ws) => ws.readyState === WebSocket.OPEN;

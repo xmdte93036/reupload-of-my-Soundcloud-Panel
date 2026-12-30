@@ -1,4 +1,4 @@
-// Shared by both sites: reports the track and runs the player's commands.
+// Shared by every site: reports the track and runs the player's commands.
 // site.read() returns { song, artist, albumArt, isPlaying }, or null when nothing is loaded.
 // site.buttons are selectors for toggle, next, previous and like; site.liked() is true when saved.
 function linkSite(site) {
@@ -12,6 +12,7 @@ function linkSite(site) {
   function report() {
     const track = site.read();
     if (!track) return;
+    track.isLiked = site.liked();
     const key = JSON.stringify(track);
     if (key === sent && Date.now() - sentAt < REPEAT_MS) return;
     port.postMessage(track);

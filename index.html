@@ -618,6 +618,37 @@
             background: rgba(255, 255, 255, 0.22);
         }
 
+        /* The song is already saved. */
+        #likeBtn.liked {
+            background: rgba(255, 110, 30, 0.9);
+        }
+
+        .album-art {
+            -webkit-app-region: no-drag;
+        }
+
+        /* -- MINI: only the cover and the play button. Sizes must match SIZES in main.js. -- */
+        body.mini {
+            width: 142px;
+            min-width: 142px;
+            max-width: 142px;
+        }
+
+        .mini .player-container {
+            padding-right: 12px;
+        }
+
+        .mini .close-btn,
+        .mini .track-info,
+        .mini .control-btn:not(.play-btn) {
+            display: none;
+        }
+
+        .mini .controls-section {
+            align-self: center;
+            top: 0;
+        }
+
         .loading-spinner {
             width: 20px;
             height: 20px;
@@ -669,7 +700,7 @@
                 </div>
                 <div class="play-status">
                     <div class="status-indicator paused" id="statusIndicator"></div>
-                    <span id="playStatus">Waiting for bridge…</span>
+                    <span id="playStatus">Starting…</span>
                 </div>
             </div>
 
@@ -709,19 +740,23 @@
             });
         }
 
-        const THEMES = ['regular', 'transparent', 'autumn', 'winter', 'kawaii'];
+        const { leadColor, coverTheme } = require('./cover-color.js');
+        const THEMES = ['regular', 'transparent', 'autumn', 'winter', 'kawaii', 'cover'];
+        let theme = 'regular';
+        /** CSS variables from the last cover, for the "cover" theme. */
+        let coverColors = null;
+
         function applyTheme(themeId) {
-            const t = THEMES.includes(themeId) ? themeId : 'regular';
-            document.body.classList.remove(
-                'theme-regular',
-                'theme-transparent',
-                'theme-autumn',
-                'theme-winter',
-                'theme-kawaii'
-            );
-            document.body.classList.add(`theme-${t}`);
+            theme = THEMES.includes(themeId) ? themeId : 'regular';
+            document.body.classList.remove(...THEMES.map((t) => `theme-${t}`));
+            // "cover" is the regular theme with its colours replaced once there is a cover.
+            document.body.classList.add(`theme-${theme === 'cover' ? 'regular' : theme}`);
+            for (const name of Object.keys(coverTheme([1, 1, 1]))) document.body.style.removeProperty(name);
+            if (theme === 'cover' && coverColors) {
+                for (const [name, value] of Object.entries(coverColors)) document.body.style.setProperty(name, value);
+            }
             try {
-                localStorage.setItem('miniPlayerTheme', t);
+                localStorage.setItem('miniPlayerTheme', theme);
             } catch {}
         }
 
@@ -734,11 +769,31 @@
         }
 
         function cycleTheme() {
-            const current =
-                (document.body.className.match(/\btheme-([a-z]+)\b/) || [])[1] || getSavedTheme();
-            const idx = Math.max(0, THEMES.indexOf(current));
-            const next = THEMES[(idx + 1) % THEMES.length];
-            applyTheme(next);
+            applyTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]);
+        }
+
+        let colorsOf = null;
+        /** Reads the colours of a cover. The old ones stay until then, so skipping does not flash. */
+        function readCoverColors(url) {
+            if (url === colorsOf) return;
+            colorsOf = url;
+            const use = (colors) => {
+                if (url !== colorsOf) return;
+                coverColors = colors;
+                if (theme === 'cover') applyTheme(theme);
+            };
+            if (!url) return use(null);
+            const image = new Image();
+            image.crossOrigin = 'anonymous';
+            image.onload = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 48;
+                const context = canvas.getContext('2d');
+                context.drawImage(image, 0, 0, 48, 48);
+                use(coverTheme(leadColor(context.getImageData(0, 0, 48, 48).data)));
+            };
+            image.onerror = () => use(null);
+            image.src = url;
         }
 
         function setPlayBtnVisual(isPlaying) {
@@ -1071,7 +1126,10 @@
             isPlaying: false,
         };
 
-        /** WebSocket ↔ bridge (Electron), not SoundCloud availability */
+        /** Words from the tray menu that take the place of the title for a while. */
+        let notice = '';
+
+        /** Whether the player has its port, not whether a music tab is there */
         let bridgeConnected = false;
 
         function isUnknownMeta(track) {
@@ -1088,7 +1146,7 @@
 
             if (!bridgeConnected) {
                 statusIndicator.classList.add('paused');
-                playStatus.textContent = 'Reconnecting to bridge…';
+                playStatus.textContent = 'Port in use';
                 return;
             }
 
@@ -1154,9 +1212,10 @@
         }
 
         function updateTrackInfo(track) {
-            track = Object.assign({}, currentTrack, track);
+            const raw = Object.assign({}, currentTrack, track);
+            track = { ...raw };
 
-            const rawSong = track.song && track.song.trim() ? track.song : 'Waiting for a track…';
+            const rawSong = isUnknownMeta(track) ? 'Press Play or Reload' : track.song?.trim() || 'Waiting for a track…';
             let song = rawSong
                 .replace(/^(current\s*track|now\s*playing|track|playing)\s*:\s*/i, '')
                 .trim();
@@ -1204,7 +1263,7 @@
             song = featInfo.clean || song;
 
             applyMarqueeText({
-                text: song,
+                text: notice || song,
                 hostId: 'songTitle',
                 marqueeId: 'songMarquee',
                 primaryItemId: 'songTitleText',
@@ -1231,16 +1290,12 @@
             if (!displayArtist && track.artist && track.artist.trim() && track.artist !== 'Unknown Artist') {
                 displayArtist = track.artist.trim();
             }
-            if (!displayArtist && currentTrack.artist && currentTrack.artist !== 'Unknown Artist') {
-                displayArtist = currentTrack.artist.trim();
-                track.artist = currentTrack.artist;
-            }
             const featSuffix = featInfo.feats.length ? `feat. ${featInfo.feats.join(', ')}` : '';
             const artistLine = [displayArtist, featSuffix].filter(Boolean).join(' • ');
 
             const artistHost = document.getElementById('artistName');
             if (artistHost) {
-                const artistText = artistLine;
+                const artistText = notice ? '' : artistLine;
                 if (artistText) {
                     artistHost.style.display = '';
                     applyMarqueeText({
@@ -1257,6 +1312,8 @@
             }
 
             updateAlbumArt(track.albumArt);
+            readCoverColors(track.albumArt);
+            document.getElementById('likeBtn').classList.toggle('liked', track.isLiked === true);
 
             // Instant play button update
             const playBtn = document.getElementById('playBtn');
@@ -1270,9 +1327,7 @@
             }
 
             refreshPlaybackStatusLine(track);
-            track.song = song;
-            if (displayArtist) track.artist = displayArtist;
-            currentTrack = track;
+            currentTrack = raw;
         }
 
         function updateAlbumArt(albumArtUrl) {
@@ -1465,9 +1520,41 @@
             cycleTheme();
         });
         
+        // The cover: a click brings the music tab forward, a drag moves the card.
+        let pressedAt = null;
+        albumArtEl.addEventListener('dragstart', (event) => event.preventDefault());
+        albumArtEl.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0) return;
+            pressedAt = { x: event.screenX, y: event.screenY, dragging: false };
+            albumArtEl.setPointerCapture(event.pointerId);
+            ipcRenderer.send('drag:start');
+        });
+        albumArtEl.addEventListener('pointermove', (event) => {
+            if (!pressedAt) return;
+            if (Math.hypot(event.screenX - pressedAt.x, event.screenY - pressedAt.y) > 4) pressedAt.dragging = true;
+            if (pressedAt.dragging) ipcRenderer.send('drag:move');
+        });
+        albumArtEl.addEventListener('pointerup', () => {
+            if (pressedAt && !pressedAt.dragging) ipcRenderer.send('send-command', { action: 'show' });
+            pressedAt = null;
+        });
+        albumArtEl.addEventListener('pointercancel', () => {
+            pressedAt = null;
+        });
+
         // IPC communication handlers
+        ipcRenderer.on('mini', (event, mini) => {
+            document.body.classList.toggle('mini', mini);
+            // Whether the title fits is measured, and there is nothing to measure while it is hidden.
+            if (!mini) updateTrackInfo({});
+        });
+
+        ipcRenderer.on('notice', (event, text) => {
+            notice = text;
+            updateTrackInfo({});
+        });
+
         ipcRenderer.on('track-update', (event, track) => {
-            if (!bridgeConnected) applyBridgeDot(true);
             updateTrackInfo(track);
         });
 

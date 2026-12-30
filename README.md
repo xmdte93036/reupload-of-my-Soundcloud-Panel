@@ -1,6 +1,6 @@
 # SoundCloud Mini Player
 
-An always-on-top mini player for **SoundCloud** and **Spotify**, written in [Blood](https://blood-lang.org). It shows the current track, moves to the beat, and controls your browser (or Spotify through Spicetify) over a local WebSocket.
+An always-on-top mini player for **SoundCloud**, **Spotify** and **YouTube Music**, written in [Blood](https://blood-lang.org). It shows the current track, moves to the beat, and controls your browser (or Spotify through Spicetify) over a local WebSocket.
 
 **License:** MIT, see [LICENSE](LICENSE).
 
@@ -8,19 +8,19 @@ An always-on-top mini player for **SoundCloud** and **Spotify**, written in [Blo
 
 | For | Get |
 | --- | --- |
-| Linux | [`SoundCloud.Mini.Player-4.0.0.AppImage`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
+| Linux | [`SoundCloud.Mini.Player-4.1.0.AppImage`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
 | Firefox | [SD Player Connector](https://addons.mozilla.org/en-US/firefox/addon/sd-player-connector/) on addons.mozilla.org |
 | Chrome, Edge, Brave | [`soundcloud-mini-player-chrome.zip`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest) |
 | Spotify desktop | [Spicetify app](#spotify-desktop) |
-| Windows | [Version 3.3.0](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/tag/v3.3.0), the older Electron app. 4.0 is Linux only |
+| Windows | [`SoundCloud.Mini.Player.4.1.0.exe`](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/releases/latest). No install: just run it |
 
 ## Set it up
 
-1. Start the app:
+1. Start the app. On Windows, run the `.exe`. On Linux:
 
    ```bash
-   chmod +x SoundCloud.Mini.Player-4.0.0.AppImage
-   ./SoundCloud.Mini.Player-4.0.0.AppImage
+   chmod +x SoundCloud.Mini.Player-4.1.0.AppImage
+   ./SoundCloud.Mini.Player-4.1.0.AppImage
    ```
 
 2. Connect your music:
@@ -29,7 +29,7 @@ An always-on-top mini player for **SoundCloud** and **Spotify**, written in [Blo
    - **Spotify desktop:** see [below](#spotify-desktop). Do not use it together with the browser extension on Spotify.
 3. Reload music tabs that were already open, and play something.
 
-It runs on X11, or on Wayland through XWayland. It uses GTK 3, `parec` for the visualizer and `curl` for cover art. Linux Mint and Ubuntu desktops normally have all three; if not:
+The Linux app runs on X11, or on Wayland through XWayland. It uses GTK 3, `parec` for the visualizer and `curl` for cover art. Linux Mint and Ubuntu desktops normally have all three; if not:
 
 ```bash
 sudo apt install libgtk-3-0 pulseaudio-utils curl
@@ -50,7 +50,12 @@ Then restart Spotify. More in [spicetify/README.md](spicetify/README.md).
 
 ## Use it
 
-Drag the card anywhere. Closing it hides it to the tray; only tray → **Exit** quits.
+Drag the card anywhere. It reopens where you left it. Closing it hides it to the tray; only tray → **Exit** quits.
+
+- **Click the cover** to bring the music tab forward (browser only, not Spotify desktop).
+- **The thumb turns orange** when the song is already saved.
+- **Tray → Mini Mode** shrinks the card to the cover and the play button.
+- **The brush** changes the theme. The last one, *cover*, takes its colours from the artwork.
 
 | Keys (numeric keypad) | Action |
 | --- | --- |
@@ -58,6 +63,8 @@ Drag the card anywhere. Closing it hides it to the tray; only tray → **Exit** 
 | Ctrl + 9 | Next |
 | Ctrl + 7 | Previous |
 | Ctrl + 4 | Save / like |
+
+Change them in tray → **Shortcuts**: pick one, then press the new keys (Esc cancels). They need Ctrl, Alt or Super, except F-keys and media keys.
 
 **Save** goes to Liked Songs. To pick another playlist: Spotify sidebar → **Mini Player** → **Save destination** (needs Spicetify).
 
@@ -78,7 +85,7 @@ cd reupload-of-my-Soundcloud-Panel
 
 ### The app
 
-Needs [Blood](https://github.com/anomalyco/blood) 0.0.27 and Clang 16 or newer.
+Needs [Blood](https://github.com/anomalyco/blood) 0.0.28 and Clang 16 or newer.
 
 ```bash
 sudo apt install clang lld libgtk-3-dev
@@ -98,12 +105,12 @@ The plain program needs the `assets` folder next to it. `./scripts/build-app.sh`
 | --- | --- |
 | `main.blood` | The loop: browser, clicks, keys, tray, sound, drawing |
 | `card.blood` | Draws the card. Sizes and positions are here |
-| `theme.blood` | The five themes' colours |
+| `theme.blood` | The themes' colours, and the one made from the cover |
 | `spectrum.blood` | Sound to bar heights and cover beat |
 | `track.blood` | Cleans titles, splits `Artist - Title` and `feat.` |
 | `bridge.blood`, `ws.blood` | The WebSocket server |
 | `window.blood` | GTK window, tray icon, global keys |
-| `settings.blood` | Theme, save target and GIF files |
+| `settings.blood` | Theme, window, shortcuts, save target and GIF files |
 | `snapshot.blood` | Renders every theme to PNG: `blood run player.snapshot.main -- ../assets OUT_DIR` |
 
 ### The browser extension
@@ -119,13 +126,28 @@ The plain program needs the `assets` folder next to it. `./scripts/build-app.sh`
 | --- | --- |
 | `background.js` | One connection to the player per music tab |
 | `link.js` | Reports the track, runs the player's commands |
-| `soundcloud.js`, `spotify.js` | Where each site keeps its title, cover and buttons. Fix these when a site changes |
+| `soundcloud.js`, `spotify.js`, `youtube-music.js` | Where each site keeps its title, cover and buttons. Fix these when a site changes |
 
-`node --test tests/*.js` tests the extension and the Spicetify bridge.
+`node --test tests/*.js` tests the extension, the Spicetify bridge and parts of the Windows app.
 
-## The old Electron version
+## The Windows app
 
-`main.js`, `server.js`, `index.html` and `package.json` are the 3.3.0 app this one replaces, and still the only version for Windows. Its guide is in the [3.3.0 README](https://github.com/xmdte93036/reupload-of-my-Soundcloud-Panel/blob/v3.3.0/README.md).
+Windows uses a separate Electron app with the same features. A feature added to one has to be added to the other.
+
+```bash
+npm install
+npm start          # run it
+npm run dist       # release/SoundCloud Mini Player 4.1.0.exe, also from Linux
+```
+
+| File | What it does |
+| --- | --- |
+| `main.js` | Window, tray, shortcuts, settings |
+| `index.html` | The card, its themes and the visualizer |
+| `server.js` | The WebSocket server |
+| `shortcuts.js`, `cover-color.js` | Reading pressed keys; the theme made from the cover |
+
+The `.exe` is not signed, so Windows may say it protected your PC: **More info** → **Run anyway**.
 
 ## Contributing
 

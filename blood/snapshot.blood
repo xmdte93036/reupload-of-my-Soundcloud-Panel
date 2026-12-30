@@ -26,10 +26,13 @@ pub fn main() -> u8 {
             title: "Midnight Drive", artist: "Test Artist • feat. Someone", status: "Playing", playing: true
         }
         for name in player.THEMES {
-            c.set_theme(name)
+            c.set_theme(name, player.image_color("$assets/wd.png"))
             shoot(mut c, s, "$out/$name.png")
         }
-        shoot(mut c, player.Scene { hover: [1.0; 6], ..s }, "$out/hover.png")
+        shoot(mut c, player.Scene { hover: [1.0; 6], ..s.clone() }, "$out/hover.png")
+        shoot(mut c, player.Scene { liked: true, ..s.clone() }, "$out/liked.png")
+        c.set_mini(true)
+        shoot(mut c, s, "$out/mini.png")
     }
     0
 }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "SoundCloud Mini Player",
-  "version": "4.0.0",
-  "description": "Connects SoundCloud and Spotify in the browser to the desktop mini player.",
+  "version": "4.1.0",
+  "description": "Connects SoundCloud, Spotify and YouTube Music in the browser to the desktop mini player.",
   "browser_specific_settings": {
     "gecko": {
       "id": "soundcloud-mini-player@soundcloud-mini-player.local",
@@ -13,7 +13,8 @@
   "background": { "scripts": ["background.js"] },
   "content_scripts": [
     { "matches": ["https://soundcloud.com/*"], "js": ["link.js", "soundcloud.js"] },
-    { "matches": ["https://open.spotify.com/*"], "js": ["link.js", "spotify.js"] }
+    { "matches": ["https://open.spotify.com/*"], "js": ["link.js", "spotify.js"] },
+    { "matches": ["https://music.youtube.com/*"], "js": ["link.js", "youtube-music.js"] }
   ],
   "browser_action": { "default_popup": "popup.html", "default_title": "SoundCloud Mini Player" },
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }

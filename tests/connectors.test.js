@@ -13,6 +13,7 @@ test('extension: play only clicks when paused, like never un-likes', () => {
   const clicks = [];
   let command;
   const track = { song: 'A', artist: 'B', albumArt: null, isPlaying: true };
+  const seen = () => ({ ...track });
   const port = {
     postMessage: (m) => posted.push({ ...m }),
     onMessage: { addListener: (f) => (command = f) },
@@ -26,20 +27,21 @@ test('extension: play only clicks when paused, like never un-likes', () => {
   });
   vm.runInContext(source('extension/link.js'), page);
   let liked = true;
-  page.linkSite({ read: () => track, liked: () => liked, buttons: { toggle: 'T', next: 'N', like: 'L' } });
+  page.linkSite({ read: seen, liked: () => liked, buttons: { toggle: 'T', next: 'N', like: 'L' } });
 
   command({ action: 'report' });
   command({ action: 'play' });
   command({ action: 'like' });
   command({ action: 'constructor' });
   assert.deepEqual(clicks, []);
-  assert.deepEqual(posted, [track]);
+  assert.deepEqual(posted, [{ ...track, isLiked: true }]);
 
   command({ action: 'pause' });
   command({ action: 'next' });
   liked = false;
   command({ action: 'like' });
   assert.deepEqual(clicks, ['T', 'N', 'L']);
+  assert.equal(posted.at(-1).isLiked, false);
 });
 
 test('spicetify: reports the track, and a failed playlist save keeps the choice', async () => {
@@ -77,7 +79,7 @@ test('spicetify: reports the track, and a failed playlist save keeps the choice'
   socket.onopen();
   assert.deepEqual(sent, [
     { type: 'request-spotify-config' },
-    { song: 'Song', artist: 'X, Y', albumArt: 'https://i.scdn.co/image/abc', isPlaying: false },
+    { song: 'Song', artist: 'X, Y', albumArt: 'https://i.scdn.co/image/abc', isPlaying: false, isLiked: false },
   ]);
 
   const say = (m) => socket.onmessage({ data: JSON.stringify(m) });
@@ -87,5 +89,64 @@ test('spicetify: reports the track, and a failed playlist save keeps the choice'
   await settle();
   assert.deepEqual(calls, ['resume', 'spotify:track:1', 'Could not add to Mine. Saved to Liked Songs']);
   assert.equal(page.__soundcloudMiniPlayerBridge.savePlaylist.savePlaylistUri, 'spotify:playlist:p');
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].isLiked, true);
+});
+
+test('extension: "show" brings the tab forward, everything else goes to the page', () => {
+  const calls = [];
+  const posted = [];
+  let ws;
+  let connect;
+  class WebSocket {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() { ws = this; }
+    send() {}
+  }
+  const page = vm.createContext({
+    WebSocket,
+    setTimeout() {},
+    chrome: {
+      runtime: { onConnect: { addListener: (f) => (connect = f) }, onMessage: { addListener() {} } },
+      tabs: { update: (id, how, done) => { calls.push([id, how.active]); done({ windowId: 9 }); } },
+      windows: { update: (id, how) => calls.push([id, how.focused]) },
+    },
+  });
+  vm.runInContext(source('extension/background.js'), page);
+  const listen = { addListener() {} };
+  connect({ sender: { tab: { id: 4 } }, postMessage: (m) => posted.push(m.action), onMessage: listen, onDisconnect: listen });
+  ws.onmessage({ data: '{"action":"show"}' });
+  ws.onmessage({ data: '{"action":"next"}' });
+  assert.deepEqual(calls, [[4, true], [9, true]]);
+  assert.deepEqual(posted, ['next']);
+});
+
+test('youtube music: reads the bar, and shows the ad line while an ad plays', () => {
+  const BAR = 'ytmusic-player-bar';
+  const texts = { [`${BAR} .title`]: 'Song', [`${BAR} .byline`]: ' Ann • Album • 2020 ' };
+  const cover = { getAttribute: () => 'https://lh3.googleusercontent.com/x=w60-h60-l90-rj' };
+  let site;
+  const page = vm.createContext({
+    linkSite: (s) => (site = s),
+    document: {
+      querySelector(s) {
+        if (s in texts) return { textContent: texts[s] };
+        if (s === 'video') return { paused: false };
+        if (s.includes('img')) return cover;
+        return { getAttribute: () => 'LIKE' };
+      },
+    },
+  });
+  vm.runInContext(source('extension/youtube-music.js'), page);
+  assert.deepEqual({ ...site.read() }, {
+    song: 'Song', artist: 'Ann', albumArt: 'https://lh3.googleusercontent.com/x=w544-h544-l90-rj', isPlaying: true,
+  });
+  assert.equal(site.liked(), true);
+  texts[`${BAR} .title`] = '';
+  texts[`${BAR} .byline`] = 'Video will play after ad';
+  assert.equal(site.read().song, 'Video will play after ad');
+  assert.equal(site.read().artist, '');
+  texts[`${BAR} .byline`] = '';
+  assert.equal(site.read(), null);
 });

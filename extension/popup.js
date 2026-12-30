@@ -1,7 +1,7 @@
 const HELP = {
   on: ['Connected', 'The mini player follows this browser.'],
   waiting: ['Mini player not found', 'Start the SoundCloud Mini Player app. This connects by itself.'],
-  none: ['No music tab', 'Open SoundCloud or Spotify. Reload the tab if it was already open.'],
+  none: ['No music tab', 'Open SoundCloud, Spotify or YouTube Music. Reload the tab if it was already open.'],
 };
 
 function refresh() {

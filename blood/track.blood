@@ -6,6 +6,7 @@ pub struct Track {
     artist: str = ""
     art: str = ""
     playing: bool = false
+    liked: bool = false
 }
 
 pub struct Lines { title: str, artist: str }

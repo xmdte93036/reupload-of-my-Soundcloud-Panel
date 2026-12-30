@@ -1,4 +1,5 @@
-/// Files that outlive the app: the theme, the Spotify save target and the GIF library.
+/// Files that outlive the app: the theme, the window and shortcuts, the Spotify save target and
+/// the GIF library.
 namespace player
 
 pub struct Paths { config: str, cache: str, gifs: str }
@@ -46,6 +47,61 @@ pub fn Paths.theme(p: Paths) -> str needs { std.sys.Fs } {
 
 pub fn Paths.save_theme(p: Paths, name: str) needs { std.sys.Fs, std.sys.Stdio } {
     save("${p.config}/theme.txt", "$name\n")
+}
+
+/// A global shortcut: an X keysym, and the modifiers held with it as X mask bits.
+@derive(std.Json, Copy, Eq)
+pub struct Shortcut { sym: u64, mods: u64 }
+
+/// Play/pause, next, previous and save: Ctrl plus keypad 8, 9, 7 and 4.
+pub const DEFAULT_KEYS: [Shortcut; 4] = [
+    Shortcut { sym: 0xffb8, mods: 4 }, Shortcut { sym: 0xffb9, mods: 4 },
+    Shortcut { sym: 0xffb7, mods: 4 }, Shortcut { sym: 0xffb4, mods: 4 },
+]
+
+/// Shift, Ctrl, Alt and Super; the locks do not count.
+pub const MODS: u64 = 1 | 4 | 8 | 64
+
+/// A plain letter would stop working everywhere else, so only F-keys and media keys may go alone.
+pub fn Shortcut.is_safe(s: Shortcut) -> bool {
+    s.mods & (4 | 8 | 64) != 0 || (s.sym >= 0xffbe && s.sym <= 0xffe0) || s.sym >= 0x1008ff00
+}
+
+/// How the card was left. `x` and `y` mean nothing until `placed`.
+@derive(std.Json)
+pub struct Prefs {
+    mini: bool = false
+    placed: bool = false
+    x: i64 = 0
+    y: i64 = 0
+    keys: Vec<Shortcut>
+}
+
+pub fn Prefs.from_json(v: std.json.Value) -> Prefs {
+    let p = Prefs { mini: (v.get("mini") ?? .Null).as_bool() ?? false, keys: [k for k in DEFAULT_KEYS] }
+    if (v.get("x") ?? .Null).as_i64() is .Some(x) {
+        if (v.get("y") ?? .Null).as_i64() is .Some(y) {
+            p.x = x
+            p.y = y
+            p.placed = (v.get("placed") ?? .Null).as_bool() ?? false
+        }
+    }
+    if (v.get("keys") ?? .Null) is .List { items } {
+        for i in 0..std.num.min(items.len(), 4) {
+            let k = Shortcut {
+                sym: (items[i].get("sym") ?? .Null).as_u64() ?? 0
+                mods: ((items[i].get("mods") ?? .Null).as_u64() ?? 0) & MODS
+            }
+            if k.sym != 0 && k.is_safe() { p.keys[i] = k }
+        }
+    }
+    p
+}
+
+pub fn Paths.prefs(p: Paths) -> Prefs needs { std.sys.Fs } { Prefs.from_json(read_json("${p.config}/window.json")) }
+
+pub fn Paths.save_prefs(p: Paths, prefs: Prefs) needs { std.sys.Fs, std.sys.Stdio } {
+    save("${p.config}/window.json", std.json.encode_pretty(prefs))
 }
 
 /// Where the thumbs-up button saves Spotify tracks. Empty means Liked Songs.

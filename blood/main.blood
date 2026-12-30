@@ -35,6 +35,7 @@ priv struct Art {
 }
 
 priv const SECOND: u64 = 1_000_000_000
+priv const ESCAPE: u64 = 0xff1b
 
 priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
@@ -175,10 +176,23 @@ priv fn status_line(bridge: Bridge, t: Track) -> str {
     if t.playing { "Playing" } else { "Paused" }
 }
 
+/// Puts `t` in words on the card, or `notice` in place of the title while there is one.
+priv fn Scene.tell(mut s: Scene, bridge: Bridge, t: Track, notice: str) {
+    let l = lines(t)
+    if t.is_unknown() { l = Lines { title: "Press Play or Reload", artist: "" } }
+    if !notice.is_empty() { l = Lines { title: notice.clone(), artist: "" } }
+    if l.title != s.title || l.artist != s.artist { s.time = 0.0 }
+    s.title = l.title.clone()
+    s.artist = l.artist.clone()
+    s.playing = t.playing
+    s.liked = t.liked
+    s.status = status_line(bridge, t)
+}
+
 /// Applies a track message on top of what is known: a missing field keeps its old value.
 pub fn Track.merge(mut t: Track, v: std.json.Value) {
     if (v.get("song") ?? .Null).as_str() is .Some(s) {
-        if s != t.song { t.artist = "" }
+        if s != t.song { t.artist = ""; t.liked = false }
         t.song = s
     }
     if (v.get("artist") ?? .Null).as_str() is .Some(s) {
@@ -186,6 +200,7 @@ pub fn Track.merge(mut t: Track, v: std.json.Value) {
     }
     if v.get_view("albumArt").is_some() { t.art = (v.get("albumArt") ?? .Null).as_str() ?? "" }
     if (v.get("isPlaying") ?? .Null).as_bool() is .Some(b) { t.playing = b }
+    if (v.get("isLiked") ?? .Null).as_bool() is .Some(b) { t.liked = b }
 }
 
 priv fn send(mut bridge: Bridge, to: u64, action: str, target: SaveTarget) needs { std.os.Libc, std.sys.Clock } {
@@ -217,25 +232,39 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
     let paths = Paths.find()
     let assets = find_assets()
     let theme_name = paths.theme()
+    let prefs = paths.prefs()
     let target = paths.save_target()
     let cover_file = "${paths.cache}/cover"
     let port = (std.num.parse_u64(std.sys.Env.var("SOUNDCLOUD_MINI_PLAYER_WS_PORT") ?? "") ?? 8765).to_u16()
     let bridge = Bridge.open(port)
     let art = Art { gifs: paths.gifs() }
-    let shell = Shell.open(open_image("$assets/wd.png"), art.gifs.on)
+    let shell = Shell.open(open_image("$assets/wd.png"), art.gifs.on, prefs)
     let card = Card.new(assets, theme_name, Gtk.scale(shell.window).to_f64())
+    card.set_mini(prefs.mini)
     shell.attach(card.surface)
 
     let sound = Sound { bytes: std.bytes.Bytes.new() }
     let spectrum = Spectrum.new()
     let track = Track {}
     let source: u64 = 0
+    // The main colour of the last cover, for the "cover" theme.
+    let tint: Option<Rgba> = .None
+    // Words that take the place of the status for a while.
+    let notice = ""
+    let notice_until: u64 = 0
+    // The shortcut being changed, and whether the keyboard is ours yet.
+    let changing: Option<u64> = .None
+    let holding = false
     let scene = Scene { status: status_line(bridge, track) }
     card.set_text(scene)
     card.draw(scene, spectrum)
     shell.reveal()
+    if prefs.placed { shell.place(prefs.x, prefs.y, prefs.mini) }
 
     let visible = true
+    let look_at = std.sys.Clock.now() + SECOND
+    // Where and when the cover was pressed: a click until the pointer moves away.
+    let held: Option<(u64, u64, (f64, f64))> = .None
     let pointer: (f64, f64) = (50_000.0, 50_000.0)
     let last = std.sys.Clock.now()
     let running = true
@@ -272,19 +301,18 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
         }
         if track.playing && !bridge.has(source) { track.playing = false; dirty = true }
         if dirty {
-            let l = lines(track)
-            if track.is_unknown() { l = Lines { title: "Press Play or Reload", artist: "" } }
-            if l.title != scene.title || l.artist != scene.artist { scene.time = 0.0 }
-            scene.title = l.title.clone()
-            scene.artist = l.artist.clone()
-            scene.playing = track.playing
-            scene.status = status_line(bridge, track)
+            scene.tell(bridge, track, notice)
             card.set_text(scene)
         }
 
         // Artwork.
         let old_url = art.url.clone()
         let ready = art.request(track.art, cover_file) || art.arrived()
+        // The old colour stays until the next cover is here, so skipping does not flash.
+        if ready || (art.url != old_url && art.url.is_empty()) {
+            tint = if ready { image_color(cover_file) } else { .None }
+            if theme_name == "cover" { card.set_theme(theme_name, tint); card.set_text(scene); dirty = true }
+        }
         if art.gif_on() {
             if visible && art.gif_step(now) is .Some(picture) { card.set_cover(picture); dirty = true }
         } else if ready {
@@ -296,28 +324,102 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
         }
 
         // Clicks, keys and the tray.
+        let renotice = false
         let action: Option<u64> = .None
         if take(shell.window, c"motion") is .Some(p) { pointer = unpack(p) }
+        if held is .Some((root, time, from)) {
+            if std.f64.hypot(pointer.0 - from.0, pointer.1 - from.1) > 4.0 {
+                shell.drag(root, time)
+                held = .None
+            }
+        }
         if take(shell.window, c"press") is .Some(p) {
             pointer = unpack(p)
-            scene.pressed = hit(pointer.0, pointer.1)
-            let (rx, ry) = unpack(take(shell.window, c"root") ?? 0)
-            let time = (take(shell.window, c"time") ?? 0).to_u32()
-            if scene.pressed.is_none() { Gtk.drag(shell.window, 1, rx.to_i32(), ry.to_i32(), time) }
+            scene.pressed = hit(pointer.0, pointer.1, card.is_mini())
+            let root = take(shell.window, c"root") ?? 0
+            let time = take(shell.window, c"time") ?? 0
+            held = .None
+            if scene.pressed.is_none() {
+                if on_cover(pointer.0, pointer.1) { held = .Some((root, time, pointer)) } else { shell.drag(root, time) }
+            }
             dirty = true
         }
         if take(shell.window, c"release") is .Some(p) {
             pointer = unpack(p)
-            let up = hit(pointer.0, pointer.1)
+            let up = hit(pointer.0, pointer.1, card.is_mini())
+            // A click on the cover brings the music tab forward.
+            if held.is_some() && bridge.has(source) { send(mut bridge, source, "show", target) }
+            held = .None
             if up.is_some() && up == scene.pressed { action = up }
             scene.pressed = .None
             dirty = true
         }
         if take(shell.window, c"key") is .Some(code) {
-            if code == shell.keys[0] { action = .Some(2) }
-            if code == shell.keys[1] { action = .Some(3) }
-            if code == shell.keys[2] { action = .Some(1) }
-            if code == shell.keys[3] { action = .Some(0) }
+            if changing is .Some(i) {
+                if holding {
+                    if read_key(code) is .Some(k) {
+                        notice = ""
+                        if k.sym != ESCAPE || k.mods != 0 { notice = shell.try_key(i, k) }
+                        if shell.keys[i] == k { prefs.keys = shell.keys.clone(); paths.save_prefs(prefs) }
+                        notice_until = now + 2 * SECOND
+                        changing = .None
+                        shell.release_keyboard()
+                        renotice = true
+                    }
+                }
+            } else {
+                match shell.shortcut(code) {
+                    .Some(0) => action = .Some(2)
+                    .Some(1) => action = .Some(3)
+                    .Some(2) => action = .Some(1)
+                    .Some(3) => action = .Some(0)
+                    _ => {}
+                }
+            }
+        }
+
+        // Changing a shortcut from the tray.
+        if shell.key_wanted() is .Some(i) {
+            changing = .Some(i)
+            holding = false
+            notice = "${KEY_NAMES[i]}: press keys"
+            // Keys go nowhere else meanwhile, so never keep them for long.
+            notice_until = now + 8 * SECOND
+            renotice = true
+            Gtk.set_data(shell.show, c"hit", 1)
+        }
+        if shell.reset_wanted() {
+            shell.reset_keys()
+            prefs.keys = shell.keys.clone()
+            paths.save_prefs(prefs)
+            notice = "Shortcuts reset"
+            notice_until = now + 2 * SECOND
+            renotice = true
+        }
+        if changing.is_some() && !holding { holding = shell.hold_keyboard() }
+        if !notice.is_empty() && now >= notice_until { notice = ""; renotice = true }
+        if notice.is_empty() && changing.is_some() {
+            changing = .None
+            shell.release_keyboard()
+        }
+        if take(shell.mini, c"hit").is_some() {
+            prefs.mini = !prefs.mini
+            paths.save_prefs(prefs)
+        }
+        // Mini mode has no room for words, so it opens up while there is something to say.
+        let mini = prefs.mini && notice.is_empty()
+        if mini != card.is_mini() {
+            let (x, y) = shell.where_is()
+            card.set_mini(mini)
+            shell.resize(mini)
+            look_at = now + SECOND // the window manager needs a moment
+            if prefs.placed { shell.place(if mini { prefs.x } else { x }, if mini { prefs.y } else { y }, mini) }
+            dirty = true
+        }
+        if renotice {
+            scene.tell(bridge, track, notice)
+            card.set_text(scene)
+            dirty = true
         }
         let hide = take(shell.hide, c"hit").is_some() || take(shell.window, c"close").is_some()
         match action {
@@ -328,8 +430,7 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
                 // Show it at once; the page confirms or corrects this in a moment.
                 if !track.is_unknown() && bridge.has(source) {
                     track.playing = !track.playing
-                    scene.playing = track.playing
-                    scene.status = status_line(bridge, track)
+                    scene.tell(bridge, track, notice)
                     card.set_text(scene)
                 }
             }
@@ -338,7 +439,7 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
                 let at: u64 = 0
                 for i in 0..THEMES.len() { if THEMES[i] == theme_name { at = i } }
                 theme_name = THEMES[(at + 1) % THEMES.len()].clone()
-                card.set_theme(theme_name)
+                card.set_theme(theme_name, tint)
                 card.set_text(scene)
                 paths.save_theme(theme_name)
             }
@@ -346,12 +447,13 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
             _ => {}
         }
         if action.is_some() { dirty = true }
-        if hide && visible { Gtk.hide(shell.window); visible = false }
+        if hide && visible { held = .None; Gtk.hide(shell.window); visible = false }
         let show = take(shell.show, c"hit").is_some()
         if shell.tray_hit() || show {
             visible = true
             dirty = true
             shell.reveal()
+            if prefs.placed { shell.place(prefs.x, prefs.y, card.is_mini()) }
         }
         if take(shell.folder, c"hit").is_some() {
             shell.open_folder(paths.gifs)
@@ -367,6 +469,18 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
         }
         if take(shell.quit, c"hit").is_some() { running = false }
 
+        // Remember where the card is. Not while it is opened up for a notice.
+        if visible && now >= look_at && card.is_mini() == prefs.mini {
+            look_at = now + SECOND
+            let (x, y) = shell.where_is()
+            if !prefs.placed || x != prefs.x || y != prefs.y {
+                prefs.x = x
+                prefs.y = y
+                prefs.placed = true
+                paths.save_prefs(prefs)
+            }
+        }
+
         // Sound and motion.
         if sound.poll(now) is .Some(samples) {
             if visible {
@@ -377,7 +491,7 @@ priv fn run() needs { Gtk, Gfx, Anim, std.os.Libc, std.sys.Host } {
                 for i in 0..BARS { if (spectrum.bars[i] - before[i]).abs() > 0.4 { dirty = true } }
             }
         }
-        let over = hit(pointer.0, pointer.1)
+        let over = hit(pointer.0, pointer.1, card.is_mini())
         for i in 0..6u64 {
             let goal = if over is .Some(o) && o == i { 1.0 } else { 0.0 }
             let step = std.f64.clamp(goal - scene.hover[i], -dt / 0.2, dt / 0.2)
